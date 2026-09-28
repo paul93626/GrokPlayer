@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  Media3's documented way to opt a whole module into @UnstableApi for lint.
+  The app deliberately builds on unstable Media3 APIs (custom renderers, audio
+  processor, video frame metadata), and Kotlin's @file:OptIn does not satisfy
+  the androidx RequiresOptIn lint check on its own.
+-->
+<lint>
+    <issue id="UnsafeOptInUsageError">
+        <option name="opt-in" value="androidx.media3.common.util.UnstableApi" />
+    </issue>
+</lint>

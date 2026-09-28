@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Themed-icon (Android 13+) silhouette of ic_launcher_art: screen frame, play glyph, progress bar. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#FFFFFFFF"
+        android:strokeWidth="4"
+        android:pathData="M33,32 L75,32 Q80,32 80,37 L80,71 Q80,76 75,76 L33,76 Q28,76 28,71 L28,37 Q28,32 33,32 Z" />
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M49,43 L49,63 L64,53 Z" />
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M34,67 L50,67 L50,70 L34,70 Z" />
+</vector>

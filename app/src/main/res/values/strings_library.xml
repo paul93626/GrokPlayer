@@ -1,0 +1,61 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="lib_brand">Grok Player</string>
+    <string name="lib_search">Search</string>
+    <string name="lib_search_hint">Search videos</string>
+    <string name="lib_close_search">Close search</string>
+    <string name="lib_settings">Settings</string>
+    <string name="lib_sort">Sort</string>
+    <string name="lib_sort_date">Date added</string>
+    <string name="lib_sort_name">Name</string>
+    <string name="lib_sort_duration">Duration</string>
+    <string name="lib_sort_size">Size</string>
+    <string name="lib_sort_asc">Ascending</string>
+    <string name="lib_sort_desc">Descending</string>
+    <string name="lib_refresh">Refresh</string>
+    <string name="lib_open_file">Open file</string>
+    <string name="lib_open_url">Open URL</string>
+    <string name="lib_url_title">Open URL</string>
+    <string name="lib_url_hint">https://</string>
+    <string name="lib_url_error">Use an http, https, rtsp, or rtsps address.</string>
+    <string name="lib_url_play">Play</string>
+    <string name="lib_cancel">Cancel</string>
+    <string name="lib_permission_title">Video access needed</string>
+    <string name="lib_permission_body">Allow access so videos stored on this device can be listed here. Nothing is uploaded.</string>
+    <string name="lib_permission_grant">Allow access</string>
+    <string name="lib_empty_title">No videos</string>
+    <string name="lib_empty_body">Videos on this device will show up here.</string>
+    <string name="lib_empty_search">No matches</string>
+    <string name="lib_loading">Loading videos</string>
+    <string name="lib_bucket_opened">Opened file</string>
+    <string name="lib_bucket_network">Network</string>
+    <string name="lib_opened_file">Video</string>
+    <string name="lib_unknown_folder">Unknown</string>
+    <string name="lib_back">Back</string>
+    <string name="lib_resume">Continue watching</string>
+    <string name="lib_cd_thumbnail">Preview</string>
+    <plurals name="lib_folder_count">
+        <item quantity="one">%d video</item>
+        <item quantity="other">%d videos</item>
+    </plurals>
+    <plurals name="lib_video_count">
+        <item quantity="one">%d video</item>
+        <item quantity="other">%d videos</item>
+    </plurals>
+    <string name="lib_tab_folders">Folders</string>
+    <string name="lib_tab_videos">All videos</string>
+    <string name="lib_view_as_grid">Show as grid</string>
+    <string name="lib_view_as_list">Show as list</string>
+    <string name="lib_more">More options</string>
+    <string name="lib_show_paths">Show folder paths</string>
+    <string name="lib_show_hidden">Show hidden folders</string>
+    <string name="lib_hidden_access_title">Allow all files access</string>
+    <string name="lib_hidden_access_body">Android does not index folders whose name starts with a dot or that contain a .nomedia file. To list videos in them, GrokPlayer needs \"All files access\". Turn it on in the next screen, then come back.</string>
+    <string name="lib_hidden_access_open">Open settings</string>
+    <string name="lib_new">New</string>
+    <string name="lib_new_count">NEW %1$d</string>
+    <plurals name="lib_folders_count">
+        <item quantity="one">%d folder</item>
+        <item quantity="other">%d folders</item>
+    </plurals>
+</resources>

@@ -1,0 +1,17 @@
+/.gradle/
+/.idea/
+/build/
+/app/build/
+/local.properties
+*.iml
+.kotlin/
+captures/
+.externalNativeBuild/
+.cxx/
+*.apk
+*.aab
+.DS_Store
+# Local tool output (backups, notes, capture screenshots)
+.grok/
+design-review/
+grok-player-ui-study.html

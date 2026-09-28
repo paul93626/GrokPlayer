@@ -1,0 +1,68 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="settings_title">설정</string>
+    <string name="settings_back">뒤로</string>
+
+    <string name="settings_section_playback">재생</string>
+    <string name="settings_section_gestures">제스처</string>
+    <string name="settings_section_display">화면</string>
+    <string name="settings_section_subtitles">자막</string>
+    <string name="settings_subtitle_size">글자 크기</string>
+    <string name="settings_percent_value">%1$d%%</string>
+    <string name="settings_subtitle_position">위치</string>
+    <string name="settings_subtitle_position_low">낮게</string>
+    <string name="settings_subtitle_position_mid">중간</string>
+    <string name="settings_subtitle_position_high">높게</string>
+    <string name="settings_subtitle_background">배경 상자</string>
+    <string name="settings_subtitle_background_summary">시스템 자막 스타일 대신 반투명 상자 위에 흰 글자로 표시</string>
+    <string name="settings_dynamic_color">배경화면 색상</string>
+    <string name="settings_dynamic_color_summary">배경화면에서 가져온 Material You 강조색 사용</string>
+    <string name="settings_section_about">정보</string>
+    <string name="settings_section_library">라이브러리</string>
+    <string name="settings_show_hidden_summary">이름이 점(.)으로 시작하거나 .nomedia 파일이 있는 폴더의 영상도 보여줘요</string>
+
+    <string name="settings_interpolation">프레임 보간</string>
+    <string name="settings_interpolation_off">끄기</string>
+    <string name="settings_interpolation_blend">블렌드</string>
+    <string name="settings_interpolation_motion">모션</string>
+    <string name="settings_interpolation_subtitle_off">원본 프레임을 그대로 재생합니다. HDR은 보간 없이 직접 재생됩니다.</string>
+    <string name="settings_interpolation_subtitle_blend">이웃한 프레임 사이를 크로스페이드합니다. HDR은 보간 없이 직접 재생됩니다.</string>
+    <string name="settings_interpolation_subtitle_motion">블록 매칭 프레임 보간(SVP 방식)이며, 약 한 프레임의 지연이 있습니다. HDR은 보간 없이 직접 재생됩니다.</string>
+
+    <string name="settings_target_fps">목표 프레임 속도</string>
+    <string name="settings_fps_display">디스플레이</string>
+
+    <string name="settings_decoder">디코더</string>
+    <string name="settings_decoder_auto">자동</string>
+    <string name="settings_decoder_hardware">하드웨어</string>
+    <string name="settings_decoder_software">소프트웨어</string>
+
+    <string name="settings_resume">이어 재생</string>
+    <string name="settings_resume_summary">마지막으로 본 위치부터 재생합니다</string>
+    <string name="settings_background_play">백그라운드 재생</string>
+    <string name="settings_background_play_summary">앱을 나간 뒤에도 재생을 유지합니다</string>
+    <string name="settings_auto_pip">자동 화면 속 화면</string>
+    <string name="settings_auto_pip_summary">나갈 때 작은 창으로 전환합니다</string>
+    <string name="settings_show_hud">재생 정보 표시</string>
+    <string name="settings_show_hud_summary">영상 위에 추가 재생 정보를 겹쳐 표시합니다</string>
+
+    <string name="settings_double_tap_seek">두 번 탭하여 이동</string>
+    <string name="settings_seconds_value">%1$d초</string>
+    <string name="settings_long_press_speed">길게 눌러 배속</string>
+    <string name="settings_speed_value">%1$.1f배</string>
+
+    <string name="settings_orientation">화면 방향</string>
+    <string name="settings_orientation_sensor">자동 회전</string>
+    <string name="settings_orientation_landscape">가로</string>
+    <string name="settings_orientation_portrait">세로</string>
+    <string name="settings_orientation_subtitle">자동 회전은 기기 방향을 따릅니다. 가로와 세로는 그 방향으로 고정됩니다.</string>
+
+    <string name="settings_remember_brightness">밝기 기억</string>
+    <string name="settings_remember_brightness_summary">재생 제스처로 맞춘 밝기를 유지합니다</string>
+
+    <string name="settings_about_app_name">Grok Player</string>
+    <string name="settings_about_body_local">기기에 저장된 영상을 재생하는 로컬 플레이어입니다.</string>
+    <string name="settings_about_body_motion">모션 보간은 클라우드 모델이 아니라 기기 안에서 하는 블록 매칭이며, 소리가 영상에 맞도록 원본 프레임 하나 정도의 지연이 더해집니다.</string>
+    <string name="settings_about_body_fallback">HDR이거나 GPU가 지원하지 않으면 일반 재생으로 돌아갑니다.</string>
+    <string name="settings_about_version">버전 %1$s</string>
+</resources>

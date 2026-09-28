@@ -1,0 +1,68 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="settings_title">Settings</string>
+    <string name="settings_back">Back</string>
+
+    <string name="settings_section_playback">Playback</string>
+    <string name="settings_section_gestures">Gestures</string>
+    <string name="settings_section_display">Display</string>
+    <string name="settings_section_subtitles">Subtitles</string>
+    <string name="settings_subtitle_size">Text size</string>
+    <string name="settings_percent_value">%1$d%%</string>
+    <string name="settings_subtitle_position">Position</string>
+    <string name="settings_subtitle_position_low">Low</string>
+    <string name="settings_subtitle_position_mid">Middle</string>
+    <string name="settings_subtitle_position_high">High</string>
+    <string name="settings_subtitle_background">Background box</string>
+    <string name="settings_subtitle_background_summary">White text on a translucent box instead of the system caption style</string>
+    <string name="settings_dynamic_color">Wallpaper colors</string>
+    <string name="settings_dynamic_color_summary">Use Material You accent colors from your wallpaper</string>
+    <string name="settings_section_about">About</string>
+    <string name="settings_section_library">Library</string>
+    <string name="settings_show_hidden_summary">Also list videos in dot-named folders and folders with a .nomedia file</string>
+
+    <string name="settings_interpolation">Interpolation</string>
+    <string name="settings_interpolation_off">Off</string>
+    <string name="settings_interpolation_blend">Blend</string>
+    <string name="settings_interpolation_motion">Motion</string>
+    <string name="settings_interpolation_subtitle_off">Original frames. HDR plays directly, without interpolation.</string>
+    <string name="settings_interpolation_subtitle_blend">Crossfade between frames. HDR plays directly, without interpolation.</string>
+    <string name="settings_interpolation_subtitle_motion">Block-matching frame interpolation (SVP-style) with about one frame of delay. HDR plays directly, without interpolation.</string>
+
+    <string name="settings_target_fps">Target frame rate</string>
+    <string name="settings_fps_display">Display</string>
+
+    <string name="settings_decoder">Decoder</string>
+    <string name="settings_decoder_auto">Auto</string>
+    <string name="settings_decoder_hardware">Hardware</string>
+    <string name="settings_decoder_software">Software</string>
+
+    <string name="settings_resume">Resume playback</string>
+    <string name="settings_resume_summary">Continue from the last position</string>
+    <string name="settings_background_play">Background playback</string>
+    <string name="settings_background_play_summary">Keep playing after you leave the app</string>
+    <string name="settings_auto_pip">Auto picture-in-picture</string>
+    <string name="settings_auto_pip_summary">Switch to a small window when you leave</string>
+    <string name="settings_show_hud">Show playback HUD</string>
+    <string name="settings_show_hud_summary">Show extra playback details over the video</string>
+
+    <string name="settings_double_tap_seek">Double-tap seek</string>
+    <string name="settings_seconds_value">%1$d s</string>
+    <string name="settings_long_press_speed">Long-press speed</string>
+    <string name="settings_speed_value">%1$.1f×</string>
+
+    <string name="settings_orientation">Orientation</string>
+    <string name="settings_orientation_sensor">Sensor</string>
+    <string name="settings_orientation_landscape">Landscape</string>
+    <string name="settings_orientation_portrait">Portrait</string>
+    <string name="settings_orientation_subtitle">Sensor follows the device. Landscape and portrait stay locked.</string>
+
+    <string name="settings_remember_brightness">Remember brightness</string>
+    <string name="settings_remember_brightness_summary">Keep the brightness set by the player gesture</string>
+
+    <string name="settings_about_app_name">Grok Player</string>
+    <string name="settings_about_body_local">This is a local video player.</string>
+    <string name="settings_about_body_motion">Motion interpolation is on-device block matching, not a cloud model, and it adds roughly one source frame of latency so audio stays aligned.</string>
+    <string name="settings_about_body_fallback">HDR and unsupported GPUs fall back to normal playback.</string>
+    <string name="settings_about_version">Version %1$s</string>
+</resources>
