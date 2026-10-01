@@ -160,6 +160,7 @@ class PlayerEngine(
     private val ownerToken = Any()
     private val requests = PlaybackRequestGate()
     private var playbackJob: Job? = null
+    private var pendingPreparation: (() -> Unit)? = null
     private val displayTitles = mutableMapOf<String, String>()
     fun ownsPlayback(): Boolean = !released && ActivePlayback.owns(ownerToken)
     private var loadedUris: List<String> = emptyList()
@@ -295,44 +296,46 @@ class PlayerEngine(
     fun controls(): PlaybackControls = this
 
     fun playAll(items: List<VideoItem>, index: Int) {
-        if (released || items.isEmpty()) return
+        if (released || !ownsPlayback() || items.isEmpty()) return
         val request = requests.next()
         playbackJob?.cancel()
         val safeIndex = index.coerceIn(0, items.lastIndex)
         val snapshot = items.toList()
         val keys = snapshot.map { it.uri.toString() }
-        if (keys == loadedUris && safeIndex == loadedIndex && player.playerError == null && _state.value.errorText == null) return
+        if (keys == loadedUris && safeIndex == loadedIndex && player.playerError == null && _state.value.errorText == null) { pendingPreparation = null; return }
         preparePlayback(request, snapshot[safeIndex].uri, keys, safeIndex) {
             snapshot.map { mediaItem(it.uri, it.displayName) }
         }
     }
 
     fun playSingle(uri: Uri, title: String) {
-        if (released) return
+        if (released || !ownsPlayback()) return
         val request = requests.next()
         playbackJob?.cancel()
         val keys = listOf(uri.toString())
-        if (loadedUris == keys && loadedIndex == 0 && player.playerError == null && _state.value.errorText == null) return
+        if (loadedUris == keys && loadedIndex == 0 && player.playerError == null && _state.value.errorText == null) { pendingPreparation = null; return }
         preparePlayback(request, uri, keys, 0) {
             listOf(mediaItem(uri, title.ifBlank { uri.lastPathSegment ?: "" }))
         }
     }
 
     private fun preparePlayback(request: Long, uri: Uri, keys: List<String>, index: Int, items: () -> List<MediaItem>) {
+        pendingPreparation = { preparePlayback(requests.next(), uri, keys, index, items) }
         _state.update { it.copy(hasMedia = true, errorText = null, errorCode = 0) }
         playbackJob = scope.launch {
             try {
                 val start = resumePositionMs(uri)
                 withContext(Dispatchers.Main.immediate) {
-                    if (released || !requests.isCurrent(request)) return@withContext
+                    if (!requests.mayStart(request, ownsPlayback(), released)) return@withContext
                     beginPlayback(items(), index, start)
                     loadedUris = keys
                     loadedIndex = index
+                    pendingPreparation = null
                 }
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Exception) {
-                if (!released && requests.isCurrent(request)) {
+                if (requests.mayStart(request, ownsPlayback(), released)) {
                     _state.update { it.copy(errorText = error.message ?: "Unable to open media", errorCode = PlaybackException.ERROR_CODE_UNSPECIFIED) }
                 }
             }
@@ -566,7 +569,8 @@ class PlayerEngine(
     }
 
     override fun play() {
-        if (released) return
+        if (released || !ownsPlayback()) return
+        pendingPreparation?.let { retry -> playbackJob?.cancel(); retry(); return }
         when (player.playbackState) {
             Player.STATE_IDLE -> player.prepare()
             Player.STATE_ENDED -> player.seekTo(0)
@@ -577,12 +581,17 @@ class PlayerEngine(
 
     override fun pause() {
         if (released) return
+        requests.next()
+        playbackJob?.cancel()
         player.pause()
         saveBookmarkAsync(force = true)
     }
 
     override fun stop() {
         if (released) return
+        requests.next()
+        playbackJob?.cancel()
+        pendingPreparation = null
         saveBookmarkAsync(force = true)
         player.stop()
         if (ownsPlayback()) { ActivePlayback.playing = false; ShellBridge.playing = false }
@@ -605,6 +614,7 @@ class PlayerEngine(
         released = true
         requests.next()
         playbackJob?.cancel()
+        pendingPreparation = null
         val key = runCatching { currentUriKey() }.getOrNull()
         val position = runCatching { exo.currentPosition }.getOrDefault(0L)
         val duration = runCatching { positiveDuration(exo.duration) }.getOrDefault(0L)

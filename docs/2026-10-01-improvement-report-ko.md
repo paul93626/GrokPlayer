@@ -56,11 +56,11 @@
 - 경고/진단은 실제 엔진 stats에서 읽습니다. HTML 시안이나 장식 애니메이션을 실제 생성 프레임 수로 표시하지 않습니다.
 
 ## 실행 검증과 한계
-- 공식 Maven Central의 Kotlin 2.2.10 compiler 및 JUnit 4.13.2로 **실제 production guard/safety 함수**를 컴파일하여 `PlaybackGuardsTest` 4개, `BookmarkSafetyTest` 9개, 총 13개 통과했습니다.
+- 공식 Maven Central의 Kotlin 2.2.10 compiler 및 JUnit 4.13.2로 **실제 production guard/safety 함수**를 컴파일하여 `PlaybackGuardsTest` 6개, `BookmarkSafetyTest` 9개, 총 15개 통과했습니다.
 - 요청 역순 완료/해제 후 무효화, 이전 owner 해제, equals가 같지만 identity가 다른 token, 손상 원문 보존/다른 원문 덮어쓰기 거절, 정상/음수/문자열/소수 필드를 검사했습니다.
 - 전체 Kotlin source/test tree-sitter 구문 검사: 오류 0. 전체 resource XML parse: 통과. `git diff --check`: 통과.
 - `GRADLE_USER_HOME=/tmp/grok-gradle bash gradlew testDebugUnitTest --no-daemon`는 Gradle distribution 다운로드 단계에서 `java.net.SocketException: Network is unreachable`로 중단됐습니다. 이 단계는 테스트 실패가 아니라 빌드 준비 실패입니다. Android SDK/실기기 환경도 확보되지 않았습니다.
-- 따라서 **전체 Android typecheck/APK 빌드/기존 Android 테스트/lint/설치/GPU/디코더·A/V/접근성/프라이버시 실기기 QA는 통과 주장하지 않습니다**. Kotlin 구문 검사와 13개 순수 함수 테스트는 이를 대체하지 않습니다.
+- 따라서 **전체 Android typecheck/APK 빌드/기존 Android 테스트/lint/설치/GPU/디코더·A/V/접근성/프라이버시 실기기 QA는 통과 주장하지 않습니다**. Kotlin 구문 검사와 15개 순수 함수 테스트는 이를 대체하지 않습니다.
 
 ## 원 보고서 항목별 상태/후속 게이트
 | 항목 | 이번 구현 | 남은 작업의 성격 |
@@ -84,3 +84,9 @@
 
 ## 후속 재검토: 실제 주기/일시정지 저장의 복구 안내
 독립 검토에서 최초 주기 저장의 예외를 기존 `runCatching`이 삼켜 복구 안내가 나오지 않는 경로를 발견했습니다. 주기·일시정지·release 모두 `writeBookmark` → `persistBookmarkWithRecovery` 하나로 통일했습니다. 실제 공유 writer의 notice→warning/성공/cancellation 전파 3개 Kotlin 테스트와, periodic 경로가 공유 writer를 호출하고 직접 저장을 우회하지 않는 소스 연결 회귀 1개를 추가했습니다. Android 화면 출력 자체는 여전히 실기기 검증 대상입니다.
+
+### 지연 재생과 owner/일시정지의 통합
+준비 완료 시 per-engine 세대뿐 아니라 현재 ActivePlayback owner인지 확인하도록 강화했습니다. pause/stop/백그라운드 pause는 준비 세대를 무효화하고 Job을 취소합니다. pause 뒤 명시적으로 재생을 누르면 보관된 준비 요청을 새 세대로 다시 시작할 수 있으며 stop/release는 준비 요청을 버립니다. old owner의 늦은 완료 및 cancellation을 무시하는 resume read도 guard에서 차단하는 2개 Kotlin 테스트와 실제 prepare/pause/stop 코드 연결 회귀를 추가했습니다.
+
+## PR 전용 Android 검증 게이트
+전체 Git tree에서 기존 `.github/workflows`가 없음을 확인한 뒤 `.github/workflows/android-review.yml`을 추가했습니다. 기본 브랜치 `initial-import`를 대상으로 하는 PR에만 동작하며 `contents: read` 권한으로 JDK 17/명시 SDK에서 unit test/lint/debug build를 실행합니다. 배포·release 서명·비밀 키·기기 설치·자동 병합은 없습니다. 아직 PR 승인이 없어 CI 실행 결과는 미확인입니다. SDK 패키지/API minor 버전이나 외부 의존성 배포 상태가 맞지 않으면 그 자체를 실패로 드러내는 검증 게이트입니다.

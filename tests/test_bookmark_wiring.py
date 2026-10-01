@@ -13,4 +13,14 @@ class BookmarkWiringTests(unittest.TestCase):
         self.assertIn('bookmarkRecoveryWarning = true', writer)
         self.assertEqual(source.count('repository.saveBookmark('), 1)
 
+class DeferredPlaybackWiringTests(unittest.TestCase):
+    def test_owner_pause_and_stop_guard_actual_preparation_path(self):
+        source = (Path(__file__).resolve().parents[1] / 'app/src/main/java/com/grokplayer/player/PlayerEngine.kt').read_text()
+        preparation = source.split('private fun preparePlayback',1)[1].split('fun applyPrefs',1)[0]
+        self.assertIn('requests.mayStart(request, ownsPlayback(), released)', preparation)
+        for name, next_name in [('pause', 'stop'), ('stop', 'next')]:
+            method = source.split('override fun '+name+'()',1)[1].split('override fun '+next_name+'()',1)[0]
+            self.assertIn('requests.next()', method)
+            self.assertIn('playbackJob?.cancel()', method)
+
 if __name__ == '__main__': unittest.main()

@@ -35,4 +35,17 @@ class PlaybackGuardsTest {
         assertFalse(ownership.release(b))
         assertTrue(ownership.owns(a))
     }
+    @Test fun suspendedOldOwnerCannotBeginPlayback() {
+        val gate = PlaybackRequestGate(); val owner = PlaybackOwner()
+        val a = Any(); val b = Any(); owner.claim(a); val request = gate.next()
+        owner.claim(b)
+        assertFalse(gate.mayStart(request, owner.owns(a), released = false))
+    }
+    @Test fun pauseInvalidatesPendingStartEvenIfResumeReadIgnoresCancellation() {
+        val gate = PlaybackRequestGate(); val pending = gate.next()
+        gate.next() // explicit pause, stop or lifecycle pause
+        assertFalse(gate.mayStart(pending, ownsPlayback = true, released = false))
+        val retry = gate.next() // explicit play creates a new preparation
+        assertTrue(gate.mayStart(retry, ownsPlayback = true, released = false))
+    }
 }

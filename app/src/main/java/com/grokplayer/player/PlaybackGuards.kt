@@ -5,6 +5,8 @@ internal class PlaybackRequestGate {
     private var generation = 0L
     fun next(): Long = ++generation
     fun isCurrent(request: Long): Boolean = request == generation
+    fun mayStart(request: Long, ownsPlayback: Boolean, released: Boolean): Boolean =
+        isCurrent(request) && ownsPlayback && !released
 }
 
 /** Tokens use identity, never equals(), so replacing an engine cannot share ownership. */
