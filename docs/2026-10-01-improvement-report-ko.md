@@ -94,3 +94,5 @@
 2026-10-01 실제 로컬 명령 `GRADLE_USER_HOME=/tmp/grok-gradle bash gradlew testDebugUnitTest lintDebug assembleDebug --no-daemon --stacktrace`를 다시 실행했지만 Gradle 9.4.1 배포 다운로드에서 `java.net.SocketException: Network is unreachable`로 끝났습니다. 이에 GitHub Actions의 빌드 결과를 별도로 확인합니다. 이 문서 갱신 시점에는 해당 실행이 아직 시작되지 않았으며 성공을 주장하지 않습니다.
 
 진단 목적의 debug APK, 단위 테스트 XML/HTML, lint 보고서, Gradle 로그를 commit SHA가 포함된 Actions artifact로 7일 보관합니다. APK가 생성되면 SHA-256과 `apksigner verify --verbose --print-certs` 출력도 남깁니다. 기본 Android debug 서명만 사용하고 release 서명/배포/비밀 키/기기 설치/자동 병합은 추가하지 않습니다. SDK나 외부 의존성 상태에 문제가 있으면 이를 실제 실패로 기록합니다. 실행 링크와 정확한 SHA는 최종 검증 결과에 함께 제공합니다.
+
+첫 Actions 실행 [36816872941](https://github.com/paul93626/GrokPlayer/actions/runs/36816872941)은 `418fa49c736fa42da29ddd69b2815a84ee8f886f`에서 SDK 준비 단계의 `sdkmanager: command not found`로 끝났습니다. 실제 사용된 ubuntu-24.04 이미지의 공식 설치 목록에 SDK 36.1/build-tools 36.0.0이 이미 있으므로 설치 명령을 제거하고 해당 파일의 존재를 검증하도록 수정했습니다. 새 SDK 라이선스를 수락하거나 SDK 버전을 낮추지 않습니다. 첫 실행에서는 Gradle/테스트/lint/APK 단계가 실행되지 않았고 APK도 생성되지 않았습니다.

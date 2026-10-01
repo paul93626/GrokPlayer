@@ -21,10 +21,14 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
-      - name: Prepare declared Android SDK
+      - name: Verify preinstalled Android SDK
         shell: bash
         run: |
-          sdkmanager "platforms;android-36.1" "build-tools;36.0.0"
+          sdk_root="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
+          test -f "${sdk_root}/platforms/android-36.1/android.jar"
+          test -x "${sdk_root}/build-tools/36.0.0/aapt"
+          test -x "${sdk_root}/build-tools/36.0.0/apksigner"
+          echo "ANDROID_HOME=${sdk_root}" >> "$GITHUB_ENV"
       - name: Unit tests, lint, and debug APK
         shell: bash
         run: |
