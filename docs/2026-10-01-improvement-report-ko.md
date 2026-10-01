@@ -88,5 +88,9 @@
 ### 지연 재생과 owner/일시정지의 통합
 준비 완료 시 per-engine 세대뿐 아니라 현재 ActivePlayback owner인지 확인하도록 강화했습니다. pause/stop/백그라운드 pause는 준비 세대를 무효화하고 Job을 취소합니다. pause 뒤 명시적으로 재생을 누르면 보관된 준비 요청을 새 세대로 다시 시작할 수 있으며 stop/release는 준비 요청을 버립니다. old owner의 늦은 완료 및 cancellation을 무시하는 resume read도 guard에서 차단하는 2개 Kotlin 테스트와 실제 prepare/pause/stop 코드 연결 회귀를 추가했습니다.
 
-## PR 전용 Android 검증 게이트
-전체 Git tree에서 기존 `.github/workflows`가 없음을 확인한 뒤 `.github/workflows/android-review.yml`을 추가했습니다. 기본 브랜치 `initial-import`를 대상으로 하는 PR에만 동작하며 `contents: read` 권한으로 JDK 17/명시 SDK에서 unit test/lint/debug build를 실행합니다. 배포·release 서명·비밀 키·기기 설치·자동 병합은 없습니다. 아직 PR 승인이 없어 CI 실행 결과는 미확인입니다. SDK 패키지/API minor 버전이나 외부 의존성 배포 상태가 맞지 않으면 그 자체를 실패로 드러내는 검증 게이트입니다.
+## Android 빌드·테스트 검증 게이트
+전체 Git tree에서 기존 `.github/workflows`가 없음을 확인한 뒤 `.github/workflows/android-review.yml`을 추가했습니다. 기본 브랜치 `initial-import` 대상 PR 트리거를 유지하며, APK 빌드와 테스트 요청에 따라 작업 브랜치 `improve/playback-safety-20261001`의 push만 추가했습니다. `contents: read` 권한으로 JDK 17/명시 SDK에서 `testDebugUnitTest lintDebug assembleDebug --continue`를 실행합니다. checkout 인증정보를 저장하지 않습니다.
+
+2026-10-01 실제 로컬 명령 `GRADLE_USER_HOME=/tmp/grok-gradle bash gradlew testDebugUnitTest lintDebug assembleDebug --no-daemon --stacktrace`를 다시 실행했지만 Gradle 9.4.1 배포 다운로드에서 `java.net.SocketException: Network is unreachable`로 끝났습니다. 이에 GitHub Actions의 빌드 결과를 별도로 확인합니다. 이 문서 갱신 시점에는 해당 실행이 아직 시작되지 않았으며 성공을 주장하지 않습니다.
+
+진단 목적의 debug APK, 단위 테스트 XML/HTML, lint 보고서, Gradle 로그를 commit SHA가 포함된 Actions artifact로 7일 보관합니다. APK가 생성되면 SHA-256과 `apksigner verify --verbose --print-certs` 출력도 남깁니다. 기본 Android debug 서명만 사용하고 release 서명/배포/비밀 키/기기 설치/자동 병합은 추가하지 않습니다. SDK나 외부 의존성 상태에 문제가 있으면 이를 실제 실패로 기록합니다. 실행 링크와 정확한 SHA는 최종 검증 결과에 함께 제공합니다.
