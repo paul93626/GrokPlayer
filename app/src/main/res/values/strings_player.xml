@@ -143,4 +143,7 @@
     <string name="player_track_71">7.1</string>
     <string name="player_track_lang_unknown">Unknown language</string>
     <string name="player_locked_hint">Screen locked</string>
+    <string name="player_interp_summary">Requested %1$s · Effective %2$s</string>
+    <string name="player_bookmark_recovery">Damaged resume history was preserved for recovery. Do not clear app data. New positions may be limited until recovery.</string>
 </resources>
+

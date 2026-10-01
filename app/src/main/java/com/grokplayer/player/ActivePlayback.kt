@@ -26,6 +26,27 @@ interface PlaybackControls {
 }
 
 object ActivePlayback {
+    private val ownership = PlaybackOwner()
+    fun owns(owner: Any): Boolean = ownership.owns(owner)
+    @Synchronized fun claim(owner: Any, controls: PlaybackControls, session: MediaSession) {
+        ownership.claim(owner)
+        this.controls = controls
+        this.session = session
+        title = ""
+        playing = false
+        backgroundWanted = false
+    }
+    @Synchronized fun release(owner: Any): Boolean {
+        if (!ownership.release(owner)) return false
+        controls = null
+        session = null
+        title = ""
+        playing = false
+        backgroundWanted = false
+        return true
+    }
+    @Volatile var protectTitle: Boolean = true
+
     @Volatile var controls: PlaybackControls? = null
     @Volatile var title: String = ""
     @Volatile var playing: Boolean = false
@@ -50,3 +71,4 @@ object ActivePlayback {
         refreshNotification?.invoke()
     }
 }
+

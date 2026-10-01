@@ -65,4 +65,11 @@
     <string name="settings_about_body_motion">Motion interpolation is on-device block matching, not a cloud model, and it adds roughly one source frame of latency so audio stays aligned.</string>
     <string name="settings_about_body_fallback">HDR and unsupported GPUs fall back to normal playback.</string>
     <string name="settings_about_version">Version %1$s</string>
+    <string name="settings_protect_titles">Protect media titles</string>
+    <string name="settings_protect_titles_summary">Use a generic title in notifications and system media controls. The in-app title stays visible.</string>
+    <string name="settings_pin_controls">Keep playback controls visible</string>
+    <string name="settings_pin_controls_summary">Disable automatic hiding. You can still hide controls by tapping the video.</string>
+    <string name="settings_reduce_player_motion">Reduce player interface motion</string>
+    <string name="settings_reduce_player_motion_summary">Reduce control and panel transitions. Video frame interpolation remains a separate setting.</string>
 </resources>
+

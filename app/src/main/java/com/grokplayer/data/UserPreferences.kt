@@ -43,6 +43,9 @@ private class DataStoreUserPreferences(
             prefs[Keys.TARGET_FPS] = next.targetFps
             prefs[Keys.DECODER] = next.decoder.name
             prefs[Keys.RESUME] = next.resumeEnabled
+            prefs[Keys.PROTECT_TITLES] = next.protectMediaTitles
+            prefs[Keys.PIN_CONTROLS] = next.keepControlsVisible
+            prefs[Keys.REDUCE_PLAYER_MOTION] = next.reducePlayerMotion
             prefs[Keys.BACKGROUND] = next.backgroundPlay
             prefs[Keys.SEEK_SEC] = next.doubleTapSeekSec.coerceIn(5, 60)
             prefs[Keys.LONG_PRESS] = next.longPressSpeed.coerceIn(1.25f, 4f)
@@ -66,6 +69,9 @@ private object Keys {
     val TARGET_FPS = intPreferencesKey("target_fps")
     val DECODER = stringPreferencesKey("decoder")
     val RESUME = booleanPreferencesKey("resume")
+    val PROTECT_TITLES = booleanPreferencesKey("protect_media_titles")
+    val PIN_CONTROLS = booleanPreferencesKey("pin_controls")
+    val REDUCE_PLAYER_MOTION = booleanPreferencesKey("reduce_player_motion")
     val BACKGROUND = booleanPreferencesKey("background")
     val SEEK_SEC = intPreferencesKey("seek_sec")
     val LONG_PRESS = floatPreferencesKey("long_press_speed")
@@ -87,6 +93,9 @@ private fun Preferences.toUserPrefs(): UserPrefs = UserPrefs(
     targetFps = this[Keys.TARGET_FPS] ?: 0,
     decoder = enumOr(this[Keys.DECODER], DecoderPreference.AUTO),
     resumeEnabled = this[Keys.RESUME] ?: true,
+    protectMediaTitles = this[Keys.PROTECT_TITLES] ?: true,
+    keepControlsVisible = this[Keys.PIN_CONTROLS] ?: false,
+    reducePlayerMotion = this[Keys.REDUCE_PLAYER_MOTION] ?: false,
     backgroundPlay = this[Keys.BACKGROUND] ?: false,
     doubleTapSeekSec = this[Keys.SEEK_SEC] ?: 10,
     longPressSpeed = this[Keys.LONG_PRESS] ?: 2f,
@@ -107,3 +116,4 @@ private inline fun <reified T : Enum<T>> enumOr(raw: String?, fallback: T): T {
     if (raw == null) return fallback
     return enumValues<T>().firstOrNull { it.name == raw } ?: fallback
 }
+

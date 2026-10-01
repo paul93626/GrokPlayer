@@ -1,5 +1,6 @@
 package com.grokplayer.interp
 
+import java.util.concurrent.Executors
 import android.content.Context
 import android.hardware.display.DisplayManager
 import android.media.MediaFormat
@@ -52,6 +53,7 @@ class DefaultInterpolationHost(
     @Volatile private var glHandler: Handler? = null
     @Volatile private var engine: GlInterpEngine? = null
     @Volatile private var engineToken: Int = 0
+    private var glRetiring = false
     @Volatile private var glStarted: Boolean = false
     @Volatile private var direct: Boolean = false
     @Volatile private var directReason: String? = null
@@ -317,7 +319,7 @@ class DefaultInterpolationHost(
     }
 
     private fun ensureGl() {
-        if (glThread != null || released) return
+        if (glThread != null || released || glRetiring) return
         val token = ++engineToken
         val thread = HandlerThread("grok-interp")
         thread.start()
@@ -337,6 +339,7 @@ class DefaultInterpolationHost(
 
     private fun shutdownGl() {
         val thread = glThread ?: return
+        glRetiring = true
         val handler = glHandler
         val created = engine
         engineToken++
@@ -353,6 +356,13 @@ class DefaultInterpolationHost(
                         Log.e(TAG, "release", t)
                     } finally {
                         thread.looper.quitSafely()
+                        mainHandler.post {
+                            glRetiring = false
+                            if (!released && player != null) {
+                                session.resetPlaybackSegment()
+                                ensureGl()
+                            }
+                        }
                     }
                 }
             } catch (t: Throwable) {
@@ -361,10 +371,13 @@ class DefaultInterpolationHost(
             }
         } else {
             thread.quitSafely()
+            glRetiring = false
         }
-        if (Looper.myLooper() != thread.looper) {
+        // Never block the UI on a driver teardown. The GL thread still owns release/quit.
+        glReaper.execute {
             try {
                 thread.join(3_000)
+                if (thread.isAlive) Log.w(TAG, "GL teardown still pending after 3 seconds")
             } catch (_: InterruptedException) {
                 Thread.currentThread().interrupt()
             }
@@ -640,4 +653,10 @@ class DefaultInterpolationHost(
     private companion object {
         const val TAG = "GrokInterp"
     }
+}
+
+
+/** One daemon wait lane; release work remains on each original GL thread. */
+private val glReaper = Executors.newSingleThreadExecutor { task ->
+    Thread(task, "GrokGL-Reaper").apply { isDaemon = true }
 }

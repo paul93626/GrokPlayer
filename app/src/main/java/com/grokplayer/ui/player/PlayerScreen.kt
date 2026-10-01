@@ -10,6 +10,11 @@ import android.content.pm.PackageManager
 import android.media.AudioManager
 import android.os.Build
 import android.os.SystemClock
+import android.view.accessibility.AccessibilityManager
+import androidx.compose.ui.platform.LocalAccessibilityManager
+import androidx.compose.ui.platform.LocalInputModeManager
+import androidx.compose.ui.input.InputMode
+import androidx.compose.ui.focus.onFocusChanged
 import android.view.SurfaceHolder
 import android.view.SurfaceView
 import android.view.WindowManager
@@ -122,6 +127,7 @@ import android.widget.Toast
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
 import com.grokplayer.ui.components.displayTitle
+import com.grokplayer.ui.theme.GrokShapes
 import com.grokplayer.ui.theme.Motion
 import com.grokplayer.ui.theme.OnVideo
 import com.grokplayer.ui.theme.Space
@@ -171,6 +177,17 @@ fun PlayerScreen(onBack: () -> Unit) {
     val prefsState = rememberUpdatedState(prefs)
     val engineState = rememberUpdatedState(engine)
 
+    val accessibility = LocalAccessibilityManager.current
+    val inputMode = LocalInputModeManager.current.inputMode
+    val touchManager = remember(context) { context.getSystemService(AccessibilityManager::class.java) }
+    var touchExploration by remember { mutableStateOf(touchManager?.isTouchExplorationEnabled == true) }
+    var controlsFocused by remember { mutableStateOf(false) }
+    var dockFocused by remember { mutableStateOf(false) }
+    DisposableEffect(touchManager) {
+        val listener = AccessibilityManager.TouchExplorationStateChangeListener { touchExploration = it }
+        touchManager?.addTouchExplorationStateChangeListener(listener)
+        onDispose { touchManager?.removeTouchExplorationStateChangeListener(listener) }
+    }
     var controlsVisible by remember { mutableStateOf(true) }
     var locked by remember { mutableStateOf(false) }
     // While locked, the unlock button shows briefly and comes back on any tap (MX-style).
@@ -232,9 +249,10 @@ fun PlayerScreen(onBack: () -> Unit) {
     LaunchedEffect(state.aspect) {
         engine.host.setAspectMode(state.aspect)
     }
-    LaunchedEffect(controlsVisible, state.playing, sheet, interaction, locked, scrubbing) {
-        if (controlsVisible && state.playing && sheet == PlayerSheet.None && !locked && !scrubbing) {
-            delay(3_000)
+    LaunchedEffect(controlsVisible, state.playing, sheet, interaction, locked, scrubbing, prefs.keepControlsVisible, touchExploration, inputMode, controlsFocused, dockFocused) {
+        if (controlsVisible && state.playing && sheet == PlayerSheet.None && !locked && !scrubbing &&
+            !prefs.keepControlsVisible && !touchExploration && inputMode != InputMode.Keyboard && !controlsFocused && !dockFocused) {
+            delay(accessibility?.calculateRecommendedTimeoutMillis(3_000L, containsIcons = true, containsText = true, containsControls = true) ?: 3_000L)
             controlsVisible = false
         }
     }
@@ -325,6 +343,7 @@ fun PlayerScreen(onBack: () -> Unit) {
     }
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
+            if (!engineState.value.ownsPlayback()) return@LifecycleEventObserver
             when (event) {
                 Lifecycle.Event.ON_START -> {
                     ActivePlayback.backgroundWanted = false
@@ -590,6 +609,29 @@ fun PlayerScreen(onBack: () -> Unit) {
                 modifier = Modifier.align(if (levelBrightness) Alignment.CenterStart else Alignment.CenterEnd),
             )
         }
+        if (state.bookmarkRecoveryWarning && showControls && !inPip && !locked) {
+            Text(
+                text = stringResource(R.string.player_bookmark_recovery),
+                color = OnVideo.content,
+                modifier = Modifier.align(Alignment.TopCenter)
+                    .windowInsetsPadding(WindowInsets.safeDrawing)
+                    .padding(top = 64.dp, start = Space.l, end = Space.l)
+                    .background(OnVideo.pill, GrokShapes.card)
+                    .padding(Space.s),
+            )
+        }
+        if (showControls && state.hasMedia && !prefs.showHud && !inPip && !locked) {
+            Text(
+                text = stringResource(R.string.player_interp_summary, interpolationLabel(stats.mode), interpolationLabel(stats.effectiveMode)) +
+                    (stats.fallbackReason?.let { " · ${fallbackLabel(it)}" } ?: ""),
+                color = OnVideo.content,
+                modifier = Modifier.align(Alignment.BottomCenter)
+                    .windowInsetsPadding(WindowInsets.safeDrawing)
+                    .padding(bottom = if (landscape) 112.dp else 164.dp, start = Space.l, end = Space.l)
+                    .background(OnVideo.pill, GrokShapes.card)
+                    .padding(Space.s),
+            )
+        }
         if (prefs.showHud && !inPip && !locked) {
             Hud(
                 state = state,
@@ -602,9 +644,9 @@ fun PlayerScreen(onBack: () -> Unit) {
         }
         AnimatedVisibility(
             visible = showControls,
-            enter = fadeIn(tween(180)) + slideInVertically(tween(200)) { -it / 3 },
-            exit = fadeOut(tween(160)) + slideOutVertically(tween(180)) { -it / 3 },
-            modifier = Modifier.align(Alignment.TopCenter),
+            enter = fadeIn(tween(if (prefs.reducePlayerMotion) 0 else 180)) + slideInVertically(tween(if (prefs.reducePlayerMotion) 0 else 200)) { -it / 3 },
+            exit = fadeOut(tween(if (prefs.reducePlayerMotion) 0 else 160)) + slideOutVertically(tween(if (prefs.reducePlayerMotion) 0 else 180)) { -it / 3 },
+            modifier = Modifier.align(Alignment.TopCenter).onFocusChanged { controlsFocused = it.hasFocus },
         ) {
             PlayerTopBar(
                 title = displayTitle(title),
@@ -647,8 +689,8 @@ fun PlayerScreen(onBack: () -> Unit) {
             )
             AnimatedVisibility(
                 visible = unlockVisible,
-                enter = fadeIn(tween(Motion.ENTER_MS)),
-                exit = fadeOut(tween(Motion.EXIT_MS)),
+                enter = fadeIn(tween(if (prefs.reducePlayerMotion) 0 else Motion.ENTER_MS)),
+                exit = fadeOut(tween(if (prefs.reducePlayerMotion) 0 else Motion.EXIT_MS)),
                 modifier = Modifier
                     .align(Alignment.BottomStart)
                     .windowInsetsPadding(WindowInsets.safeDrawing)
@@ -704,9 +746,9 @@ fun PlayerScreen(onBack: () -> Unit) {
             }
             AnimatedVisibility(
                 visible = showControls && state.hasMedia,
-                enter = fadeIn(tween(180)) + slideInVertically(tween(200)) { it / 3 },
-                exit = fadeOut(tween(160)) + slideOutVertically(tween(180)) { it / 3 },
-                modifier = Modifier.align(Alignment.BottomCenter),
+                enter = fadeIn(tween(if (prefs.reducePlayerMotion) 0 else 180)) + slideInVertically(tween(if (prefs.reducePlayerMotion) 0 else 200)) { it / 3 },
+                exit = fadeOut(tween(if (prefs.reducePlayerMotion) 0 else 160)) + slideOutVertically(tween(if (prefs.reducePlayerMotion) 0 else 180)) { it / 3 },
+                modifier = Modifier.align(Alignment.BottomCenter).onFocusChanged { dockFocused = it.hasFocus },
             ) {
                 PlaybackDock(
                     state = state,
@@ -778,8 +820,8 @@ fun PlayerScreen(onBack: () -> Unit) {
         if (sheetOpen) lastSheet[0] = sheet
         AnimatedVisibility(
             visible = sheetOpen,
-            enter = fadeIn(tween(Motion.ENTER_MS)),
-            exit = fadeOut(tween(Motion.EXIT_MS)),
+            enter = fadeIn(tween(if (prefs.reducePlayerMotion) 0 else Motion.ENTER_MS)),
+            exit = fadeOut(tween(if (prefs.reducePlayerMotion) 0 else Motion.EXIT_MS)),
         ) {
             val shown = lastSheet[0]
             val activity = context.findActivity() as? com.grokplayer.MainActivity
@@ -823,14 +865,14 @@ fun PlayerScreen(onBack: () -> Unit) {
                 landscape = landscape,
                 modifier = Modifier.animateEnterExit(
                     enter = if (landscape) {
-                        slideInHorizontally(tween(Motion.PANEL_MS)) { it }
+                        slideInHorizontally(tween(if (prefs.reducePlayerMotion) 0 else Motion.PANEL_MS)) { it }
                     } else {
-                        slideInVertically(tween(Motion.PANEL_MS)) { it }
+                        slideInVertically(tween(if (prefs.reducePlayerMotion) 0 else Motion.PANEL_MS)) { it }
                     },
                     exit = if (landscape) {
-                        slideOutHorizontally(tween(Motion.PANEL_MS)) { it }
+                        slideOutHorizontally(tween(if (prefs.reducePlayerMotion) 0 else Motion.PANEL_MS)) { it }
                     } else {
-                        slideOutVertically(tween(Motion.PANEL_MS)) { it }
+                        slideOutVertically(tween(if (prefs.reducePlayerMotion) 0 else Motion.PANEL_MS)) { it }
                     },
                 ),
                 onPickInterpolation = { mode ->
@@ -1131,3 +1173,4 @@ internal fun formatSpeed(speed: Float): String {
         String.format(java.util.Locale.US, "%.2f", rounded).trimEnd('0').trimEnd('.')
     }
 }
+

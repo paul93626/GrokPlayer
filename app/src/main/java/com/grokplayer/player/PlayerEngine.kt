@@ -24,7 +24,10 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
 import androidx.media3.session.MediaSession
+import com.grokplayer.R
+import kotlinx.coroutines.CancellationException
 import com.grokplayer.MainActivity
+import com.grokplayer.data.BookmarkRecoveryNotice
 import com.grokplayer.data.UserPreferences
 import com.grokplayer.data.VideoRepository
 import com.grokplayer.domain.AspectMode
@@ -65,6 +68,7 @@ data class PlayerUiState(
     val speed: Float = 1f,
     val aspect: AspectMode = AspectMode.FIT,
     val errorText: String? = null,
+    val bookmarkRecoveryWarning: Boolean = false,
     /** PlaybackException.errorCode of [errorText], 0 when there is no error. */
     val errorCode: Int = 0,
     val videoWidth: Int = 0,
@@ -153,6 +157,11 @@ class PlayerEngine(
     private var equalizer: Equalizer? = null
     private var equalizerSession: Int = 0
     private var lastPrefs: UserPrefs? = null
+    private val ownerToken = Any()
+    private val requests = PlaybackRequestGate()
+    private var playbackJob: Job? = null
+    private val displayTitles = mutableMapOf<String, String>()
+    fun ownsPlayback(): Boolean = !released && ActivePlayback.owns(ownerToken)
     private var loadedUris: List<String> = emptyList()
     private var loadedIndex: Int = -1
     private var released = false
@@ -171,10 +180,9 @@ class PlayerEngine(
     private val listener = object : Player.Listener {
         override fun onIsPlayingChanged(isPlaying: Boolean) {
             if (released) return
-            ActivePlayback.playing = isPlaying
-            ShellBridge.playing = isPlaying
+            if (ownsPlayback()) { ActivePlayback.playing = isPlaying; ShellBridge.playing = isPlaying }
             _state.update { it.copy(playing = isPlaying) }
-            ActivePlayback.notifyChanged()
+            if (ownsPlayback()) ActivePlayback.notifyChanged()
             if (!isPlaying) saveBookmarkAsync(force = true)
         }
 
@@ -274,8 +282,7 @@ class PlayerEngine(
     init {
         exo.addListener(listener)
         host.attach(exo)
-        ActivePlayback.controls = this
-        ActivePlayback.session = mediaSession
+        ActivePlayback.claim(ownerToken, this, mediaSession)
         ShellBridge.activePlayer = exo
         scope.launch {
             while (isActive && !released) {
@@ -289,47 +296,68 @@ class PlayerEngine(
 
     fun playAll(items: List<VideoItem>, index: Int) {
         if (released || items.isEmpty()) return
+        val request = requests.next()
+        playbackJob?.cancel()
         val safeIndex = index.coerceIn(0, items.lastIndex)
-        val keys = items.map { it.uri.toString() }
-        if (keys == loadedUris && safeIndex == loadedIndex && player.playerError == null) return
-        loadedUris = keys
-        loadedIndex = safeIndex
-        _state.update { it.copy(hasMedia = true, errorText = null, errorCode = 0) }
         val snapshot = items.toList()
-        scope.launch {
-            val start = resumePositionMs(snapshot[safeIndex].uri)
-            withContext(Dispatchers.Main.immediate) {
-                if (released) return@withContext
-                val mediaItems = snapshot.map { mediaItem(it.uri, it.displayName) }
-                beginPlayback(mediaItems, safeIndex, start)
-            }
+        val keys = snapshot.map { it.uri.toString() }
+        if (keys == loadedUris && safeIndex == loadedIndex && player.playerError == null && _state.value.errorText == null) return
+        preparePlayback(request, snapshot[safeIndex].uri, keys, safeIndex) {
+            snapshot.map { mediaItem(it.uri, it.displayName) }
         }
     }
 
     fun playSingle(uri: Uri, title: String) {
         if (released) return
-        val key = uri.toString()
-        if (loadedUris == listOf(key) && loadedIndex == 0 && player.playerError == null) return
-        loadedUris = listOf(key)
-        loadedIndex = 0
+        val request = requests.next()
+        playbackJob?.cancel()
+        val keys = listOf(uri.toString())
+        if (loadedUris == keys && loadedIndex == 0 && player.playerError == null && _state.value.errorText == null) return
+        preparePlayback(request, uri, keys, 0) {
+            listOf(mediaItem(uri, title.ifBlank { uri.lastPathSegment ?: "" }))
+        }
+    }
+
+    private fun preparePlayback(request: Long, uri: Uri, keys: List<String>, index: Int, items: () -> List<MediaItem>) {
         _state.update { it.copy(hasMedia = true, errorText = null, errorCode = 0) }
-        val safeTitle = title.ifBlank { uri.lastPathSegment ?: "" }
-        scope.launch {
-            val start = resumePositionMs(uri)
-            withContext(Dispatchers.Main.immediate) {
-                if (released) return@withContext
-                beginPlayback(listOf(mediaItem(uri, safeTitle)), 0, start)
+        playbackJob = scope.launch {
+            try {
+                val start = resumePositionMs(uri)
+                withContext(Dispatchers.Main.immediate) {
+                    if (released || !requests.isCurrent(request)) return@withContext
+                    beginPlayback(items(), index, start)
+                    loadedUris = keys
+                    loadedIndex = index
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                if (!released && requests.isCurrent(request)) {
+                    _state.update { it.copy(errorText = error.message ?: "Unable to open media", errorCode = PlaybackException.ERROR_CODE_UNSPECIFIED) }
+                }
             }
         }
     }
 
     fun applyPrefs(prefs: UserPrefs) {
         if (released) return
+        val titlePrivacyChanged = lastPrefs?.protectMediaTitles != prefs.protectMediaTitles
         lastPrefs = prefs
+        if (ownsPlayback()) ActivePlayback.protectTitle = prefs.protectMediaTitles
+        if (titlePrivacyChanged) {
+            for (index in 0 until player.mediaItemCount) {
+                val item = player.getMediaItemAt(index)
+                val original = displayTitles[item.localConfiguration?.uri.toString()] ?: item.mediaMetadata.title?.toString().orEmpty()
+                player.replaceMediaItem(index, item.buildUpon().setMediaMetadata(
+                    item.mediaMetadata.buildUpon().setTitle(systemTitle(original)).build(),
+                ).build())
+            }
+            publishIdentity(notify = true)
+        }
         host.setMode(prefs.interpolationMode)
         host.setTargetFps(prefs.targetFps)
         host.setPlaybackSpeed(player.playbackParameters.speed)
-        ShellBridge.allowPip = prefs.autoPip
+        if (ownsPlayback()) ShellBridge.allowPip = prefs.autoPip
         if (prefs.decoder != decoder) {
             decoder = prefs.decoder
             rebuildPlayer()
@@ -557,10 +585,9 @@ class PlayerEngine(
         if (released) return
         saveBookmarkAsync(force = true)
         player.stop()
-        ActivePlayback.playing = false
-        ShellBridge.playing = false
+        if (ownsPlayback()) { ActivePlayback.playing = false; ShellBridge.playing = false }
         _state.update { it.copy(playing = false, playWhenReady = false, buffering = false) }
-        ActivePlayback.notifyChanged()
+        if (ownsPlayback()) ActivePlayback.notifyChanged()
     }
 
     override fun next() {
@@ -576,6 +603,8 @@ class PlayerEngine(
     fun release() {
         if (released) return
         released = true
+        requests.next()
+        playbackJob?.cancel()
         val key = runCatching { currentUriKey() }.getOrNull()
         val position = runCatching { exo.currentPosition }.getOrDefault(0L)
         val duration = runCatching { positiveDuration(exo.duration) }.getOrDefault(0L)
@@ -587,16 +616,13 @@ class PlayerEngine(
             }
         }
         sleepJob?.cancel()
-        ActivePlayback.controls = null
-        ActivePlayback.backgroundWanted = false
-        if (ActivePlayback.session === mediaSession) ActivePlayback.session = null
-        ActivePlayback.playing = false
-        ActivePlayback.title = ""
-        ActivePlayback.notifyChanged()
-        ShellBridge.activePlayer = null
-        ShellBridge.playing = false
-        runCatching {
-            application.stopService(android.content.Intent(application, PlaybackService::class.java))
+        if (ActivePlayback.release(ownerToken)) {
+            ActivePlayback.notifyChanged()
+            if (ShellBridge.activePlayer === exo) {
+                ShellBridge.activePlayer = null
+                ShellBridge.playing = false
+            }
+            runCatching { application.stopService(android.content.Intent(application, PlaybackService::class.java)) }
         }
         host.release()
         releaseEqualizer()
@@ -655,7 +681,7 @@ class PlayerEngine(
             if (trackParameters != null) {
                 (created.trackSelector as? DefaultTrackSelector)?.parameters = trackParameters
             }
-            ShellBridge.activePlayer = created
+            if (ownsPlayback()) ShellBridge.activePlayer = created
             host.attach(created)
             host.setDisplaySurface(displaySurface)
             if (displayW > 0 && displayH > 0) host.setDisplaySize(displayW, displayH)
@@ -755,19 +781,23 @@ class PlayerEngine(
         if (!unknown && positionMs > durationMs - 1_000L) return
         runCatching {
             repository.saveBookmark(key, positionMs, if (unknown) 0L else durationMs)
+        }.onFailure { error ->
+            if (error is BookmarkRecoveryNotice) _state.update { it.copy(bookmarkRecoveryWarning = true) }
         }
     }
 
     private fun publishIdentity(notify: Boolean) {
         if (released) return
-        val title = player.mediaMetadata.title?.toString()?.takeIf { it.isNotBlank() }
+        val title = displayTitles[player.currentMediaItem?.localConfiguration?.uri.toString()]
+            ?: player.mediaMetadata.title?.toString()?.takeIf { it.isNotBlank() }
             ?: player.currentMediaItem?.localConfiguration?.uri?.lastPathSegment?.let(Uri::decode)
             ?: ""
-        val changed = ActivePlayback.title != title
-        ActivePlayback.title = title
+        val visibleTitle = systemTitle(title)
+        val changed = ActivePlayback.title != visibleTitle
+        if (ownsPlayback()) ActivePlayback.title = visibleTitle
         val mediaUri = player.currentMediaItem?.localConfiguration?.uri?.toString()
         _state.update { it.copy(title = title, mediaUri = mediaUri, hasMedia = it.hasMedia || title.isNotBlank() || player.mediaItemCount > 0) }
-        if (notify && changed) ActivePlayback.notifyChanged()
+        if (notify && changed && ownsPlayback()) ActivePlayback.notifyChanged()
     }
 
     private fun captureFormats() {
@@ -788,11 +818,15 @@ class PlayerEngine(
         return (uri ?: item.mediaId).takeIf { it.isNotBlank() }
     }
 
+    private fun systemTitle(title: String): String =
+        if (lastPrefs?.protectMediaTitles != false) application.getString(R.string.player_notification_title) else title
+
     private fun mediaItem(uri: Uri, title: String): MediaItem {
+        displayTitles[uri.toString()] = title
         return MediaItem.Builder()
             .setUri(uri)
             .setMediaId(uri.toString())
-            .setMediaMetadata(MediaMetadata.Builder().setTitle(title).build())
+            .setMediaMetadata(MediaMetadata.Builder().setTitle(systemTitle(title)).build())
             .build()
     }
 
@@ -901,3 +935,4 @@ class PlayerEngine(
         return if (durationMs <= 0L || durationMs == C.TIME_UNSET) 0L else durationMs
     }
 }
+

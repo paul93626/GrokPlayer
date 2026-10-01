@@ -66,6 +66,9 @@ data class UserPrefs(
     val targetFps: Int = 0,
     val decoder: DecoderPreference = DecoderPreference.AUTO,
     val resumeEnabled: Boolean = true,
+    val protectMediaTitles: Boolean = true,
+    val keepControlsVisible: Boolean = false,
+    val reducePlayerMotion: Boolean = false,
     val backgroundPlay: Boolean = false,
     val doubleTapSeekSec: Int = 10,
     val longPressSpeed: Float = 2f,
@@ -91,3 +94,4 @@ data class UserPrefs(
 interface AudioLatencySink {
     fun setDelayUs(delayUs: Long)
 }
+

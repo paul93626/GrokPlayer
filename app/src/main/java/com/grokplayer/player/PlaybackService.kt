@@ -72,7 +72,12 @@ class PlaybackService : Service() {
             .setContentIntent(open)
             .setOngoing(true)
             .setOnlyAlertOnce(true)
-            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+            .setVisibility(if (ActivePlayback.protectTitle) NotificationCompat.VISIBILITY_PRIVATE else NotificationCompat.VISIBILITY_PUBLIC)
+            .setPublicVersion(NotificationCompat.Builder(this, PlaybackContract.CHANNEL_ID)
+                .setSmallIcon(R.drawable.ic_stat_play)
+                .setContentTitle(getString(R.string.player_notification_title))
+                .setContentText(text)
+                .build())
             .setCategory(NotificationCompat.CATEGORY_TRANSPORT)
             .addAction(
                 android.R.drawable.ic_media_previous,
@@ -132,3 +137,4 @@ class PlaybackService : Service() {
         const val REQUEST_STOP = 15
     }
 }
+

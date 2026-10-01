@@ -28,6 +28,7 @@ import org.json.JSONObject
 private val Context.playbackBookmarksStore by preferencesDataStore(name = "playback_bookmarks")
 
 private val bookmarkMapKey = stringPreferencesKey("map")
+private val corruptBookmarkKey = stringPreferencesKey("map_corrupt_backup")
 
 class MediaStoreVideoRepository(
     private val context: Context,
@@ -66,8 +67,17 @@ class MediaStoreVideoRepository(
 
     override suspend fun saveBookmark(uri: String, positionMs: Long, durationMs: Long) {
         val updatedAt = System.currentTimeMillis()
+        var recovered = false
         store.edit { prefs ->
-            val next = decodeBookmarks(prefs[bookmarkMapKey]).toMutableMap()
+            val raw = prefs[bookmarkMapKey]
+            val parsed = runCatching { parseBookmarks(raw) }
+            if (parsed.isFailure && !raw.isNullOrBlank()) {
+                // Never overwrite a different quarantined original. Stop saving until recovery.
+                val previous = prefs[corruptBookmarkKey]
+                prefs[corruptBookmarkKey] = preserveCorruptBookmark(previous, raw)
+                recovered = true
+            }
+            val next = parsed.getOrDefault(emptyMap()).toMutableMap()
             next[uri] = Bookmark(
                 positionMs = positionMs,
                 durationMs = durationMs,
@@ -75,6 +85,7 @@ class MediaStoreVideoRepository(
             )
             prefs[bookmarkMapKey] = encodeBookmarks(next)
         }
+        if (recovered) throw BookmarkRecoveryNotice()
     }
 
     override suspend fun bookmarkFor(uri: String): Bookmark? {
@@ -279,25 +290,25 @@ private fun Cursor.stringOr(index: Int): String {
     }
 }
 
-private fun decodeBookmarks(raw: String?): Map<String, Bookmark> {
+private fun decodeBookmarks(raw: String?): Map<String, Bookmark> =
+    runCatching { parseBookmarks(raw) }.getOrDefault(emptyMap())
+
+internal fun parseBookmarks(raw: String?): Map<String, Bookmark> {
     if (raw.isNullOrBlank()) return emptyMap()
-    return try {
-        val root = JSONObject(raw)
-        val out = LinkedHashMap<String, Bookmark>(root.length().coerceAtLeast(0))
-        val keys = root.keys()
-        while (keys.hasNext()) {
-            val key = keys.next()
-            val entry = root.optJSONObject(key) ?: continue
-            out[key] = Bookmark(
-                positionMs = entry.optLong("p"),
-                durationMs = entry.optLong("d"),
-                updatedAtEpochMs = entry.optLong("t"),
-            )
-        }
-        out
-    } catch (_: Exception) {
-        emptyMap()
+    val root = JSONObject(raw)
+    val out = LinkedHashMap<String, Bookmark>(root.length())
+    val keys = root.keys()
+    while (keys.hasNext()) {
+        val key = keys.next()
+        require(key.isNotBlank()) { "Empty bookmark URI" }
+        val entry = root.getJSONObject(key)
+        val position = bookmarkNumber(entry.get("p"))
+        val duration = bookmarkNumber(entry.get("d"))
+        val updated = bookmarkNumber(entry.get("t"))
+        require(position >= 0 && duration >= 0 && updated >= 0) { "Invalid bookmark fields" }
+        out[key] = Bookmark(positionMs = position, durationMs = duration, updatedAtEpochMs = updated)
     }
+    return out
 }
 
 private fun encodeBookmarks(bookmarks: Map<String, Bookmark>): String {
@@ -314,3 +325,4 @@ private fun encodeBookmarks(bookmarks: Map<String, Bookmark>): String {
 
 private const val UNKNOWN_BUCKET = "unknown"
 private const val UNKNOWN_NAME = "Unknown"
+

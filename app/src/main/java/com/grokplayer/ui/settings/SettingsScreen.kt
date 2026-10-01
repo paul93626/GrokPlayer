@@ -251,6 +251,27 @@ private fun PlaybackSection(
         )
         SettingsDivider()
         SwitchRow(
+            title = stringResource(R.string.settings_reduce_player_motion),
+            summary = stringResource(R.string.settings_reduce_player_motion_summary),
+            checked = prefs.reducePlayerMotion,
+            onCheckedChange = { checked -> scope.launch { preferences.update { it.copy(reducePlayerMotion = checked) } } },
+        )
+        SettingsDivider()
+        SwitchRow(
+            title = stringResource(R.string.settings_protect_titles),
+            summary = stringResource(R.string.settings_protect_titles_summary),
+            checked = prefs.protectMediaTitles,
+            onCheckedChange = { checked -> scope.launch { preferences.update { it.copy(protectMediaTitles = checked) } } },
+        )
+        SettingsDivider()
+        SwitchRow(
+            title = stringResource(R.string.settings_pin_controls),
+            summary = stringResource(R.string.settings_pin_controls_summary),
+            checked = prefs.keepControlsVisible,
+            onCheckedChange = { checked -> scope.launch { preferences.update { it.copy(keepControlsVisible = checked) } } },
+        )
+        SettingsDivider()
+        SwitchRow(
             title = stringResource(R.string.settings_resume),
             summary = stringResource(R.string.settings_resume_summary),
             checked = prefs.resumeEnabled,
@@ -662,3 +683,4 @@ private fun snapToStep(value: Float, min: Float, max: Float, step: Float): Float
     val index = ((value - min) / step).roundToInt()
     return (min + index * step).coerceIn(min, max)
 }
+
