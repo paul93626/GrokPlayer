@@ -56,11 +56,11 @@
 - 경고/진단은 실제 엔진 stats에서 읽습니다. HTML 시안이나 장식 애니메이션을 실제 생성 프레임 수로 표시하지 않습니다.
 
 ## 실행 검증과 한계
-- 공식 Maven Central의 Kotlin 2.2.10 compiler 및 JUnit 4.13.2로 **실제 production guard/safety 함수**를 컴파일하여 `PlaybackGuardsTest` 4개, `BookmarkSafetyTest` 6개, 총 10개 통과했습니다.
+- 공식 Maven Central의 Kotlin 2.2.10 compiler 및 JUnit 4.13.2로 **실제 production guard/safety 함수**를 컴파일하여 `PlaybackGuardsTest` 4개, `BookmarkSafetyTest` 9개, 총 13개 통과했습니다.
 - 요청 역순 완료/해제 후 무효화, 이전 owner 해제, equals가 같지만 identity가 다른 token, 손상 원문 보존/다른 원문 덮어쓰기 거절, 정상/음수/문자열/소수 필드를 검사했습니다.
 - 전체 Kotlin source/test tree-sitter 구문 검사: 오류 0. 전체 resource XML parse: 통과. `git diff --check`: 통과.
 - `GRADLE_USER_HOME=/tmp/grok-gradle bash gradlew testDebugUnitTest --no-daemon`는 Gradle distribution 다운로드 단계에서 `java.net.SocketException: Network is unreachable`로 중단됐습니다. 이 단계는 테스트 실패가 아니라 빌드 준비 실패입니다. Android SDK/실기기 환경도 확보되지 않았습니다.
-- 따라서 **전체 Android typecheck/APK 빌드/기존 Android 테스트/lint/설치/GPU/디코더·A/V/접근성/프라이버시 실기기 QA는 통과 주장하지 않습니다**. Kotlin 구문 검사와 10개 순수 함수 테스트는 이를 대체하지 않습니다.
+- 따라서 **전체 Android typecheck/APK 빌드/기존 Android 테스트/lint/설치/GPU/디코더·A/V/접근성/프라이버시 실기기 QA는 통과 주장하지 않습니다**. Kotlin 구문 검사와 13개 순수 함수 테스트는 이를 대체하지 않습니다.
 
 ## 원 보고서 항목별 상태/후속 게이트
 | 항목 | 이번 구현 | 남은 작업의 성격 |
@@ -81,3 +81,6 @@
 2. A 지연/B 성공/A release fixture와 GL release 지연을 계측합니다.
 3. 잠금화면/미디어 카드의 제목 옵션 및 TalkBack 조작 3초 이상을 확인합니다.
 4. 24/30/60fps, 회전/PiP/자막/배속/장시간 발열/오디오 동기를 기존 기능과 비교합니다.
+
+## 후속 재검토: 실제 주기/일시정지 저장의 복구 안내
+독립 검토에서 최초 주기 저장의 예외를 기존 `runCatching`이 삼켜 복구 안내가 나오지 않는 경로를 발견했습니다. 주기·일시정지·release 모두 `writeBookmark` → `persistBookmarkWithRecovery` 하나로 통일했습니다. 실제 공유 writer의 notice→warning/성공/cancellation 전파 3개 Kotlin 테스트와, periodic 경로가 공유 writer를 호출하고 직접 저장을 우회하지 않는 소스 연결 회귀 1개를 추가했습니다. Android 화면 출력 자체는 여전히 실기기 검증 대상입니다.

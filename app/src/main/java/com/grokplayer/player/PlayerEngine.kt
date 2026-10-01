@@ -27,7 +27,7 @@ import androidx.media3.session.MediaSession
 import com.grokplayer.R
 import kotlinx.coroutines.CancellationException
 import com.grokplayer.MainActivity
-import com.grokplayer.data.BookmarkRecoveryNotice
+import com.grokplayer.data.persistBookmarkWithRecovery
 import com.grokplayer.data.UserPreferences
 import com.grokplayer.data.VideoRepository
 import com.grokplayer.domain.AspectMode
@@ -768,9 +768,7 @@ class PlayerEngine(
         lastBookmarkAt = now
         scope.launch {
             bookmarkMutex.withLock {
-                runCatching {
-                    repository.saveBookmark(key, position, if (unknown) 0L else duration)
-                }
+                writeBookmark(key, position, duration)
             }
         }
     }
@@ -779,11 +777,10 @@ class PlayerEngine(
         if (key.isBlank() || positionMs < 1_000L) return
         val unknown = durationMs <= 0L
         if (!unknown && positionMs > durationMs - 1_000L) return
-        runCatching {
-            repository.saveBookmark(key, positionMs, if (unknown) 0L else durationMs)
-        }.onFailure { error ->
-            if (error is BookmarkRecoveryNotice) _state.update { it.copy(bookmarkRecoveryWarning = true) }
-        }
+        persistBookmarkWithRecovery(
+            save = { repository.saveBookmark(key, positionMs, if (unknown) 0L else durationMs) },
+            onRecovery = { _state.update { it.copy(bookmarkRecoveryWarning = true) } },
+        )
     }
 
     private fun publishIdentity(notify: Boolean) {
