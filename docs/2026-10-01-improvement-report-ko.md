@@ -60,7 +60,7 @@
 - 요청 역순 완료/해제 후 무효화, 이전 owner 해제, equals가 같지만 identity가 다른 token, 손상 원문 보존/다른 원문 덮어쓰기 거절, 정상/음수/문자열/소수 필드를 검사했습니다.
 - 전체 Kotlin source/test tree-sitter 구문 검사: 오류 0. 전체 resource XML parse: 통과. `git diff --check`: 통과.
 - `GRADLE_USER_HOME=/tmp/grok-gradle bash gradlew testDebugUnitTest --no-daemon`는 Gradle distribution 다운로드 단계에서 `java.net.SocketException: Network is unreachable`로 중단됐습니다. 이 단계는 테스트 실패가 아니라 빌드 준비 실패입니다. Android SDK/실기기 환경도 확보되지 않았습니다.
-- 따라서 **전체 Android typecheck/APK 빌드/기존 Android 테스트/lint/설치/GPU/디코더·A/V/접근성/프라이버시 실기기 QA는 통과 주장하지 않습니다**. Kotlin 구문 검사와 15개 순수 함수 테스트는 이를 대체하지 않습니다.
+- 위 내용은 로컬 검증의 한계입니다. 이후 GitHub Actions에서 전체 Kotlin/Android 컴파일, unit test, lint, debug APK 빌드가 통과했습니다(아래 실제 실행 결과 참조). **설치/GPU/디코더·A/V/접근성/프라이버시 실기기 QA는 실행하지 않았습니다**. 빌드 성공이 실기기 동작을 대신하지 않습니다.
 
 ## 원 보고서 항목별 상태/후속 게이트
 | 항목 | 이번 구현 | 남은 작업의 성격 |
@@ -74,10 +74,10 @@
 | 썸네일 retry/cache | cooldown·크기 키·byte/entry 예산·close guard | 오류 원인별 정책/권한 회복 이벤트: 후속 기능; 회전/긴 drag: runtime gate |
 | 설정/실제 보간 summary | 한 줄 상태·기존 상세 HUD 유지 | 열 하향·배속·HDR 실제 상태: runtime gate |
 | UI motion와 보간 분리 | 재생 화면 모션 토글·기존 보간 유지 | 앱 전체 모든 화면 모션 정책 통합: 별도 UI 범위 |
-| 기존 기능 회귀 | 핵심 기능·권한/계약 보존 | APK/30개 기존 테스트/60·120Hz·HDR·fold: 실제 빌드/기기 gate |
+| 기존 기능 회귀 | 전체 45개 단위 테스트·lint·debug APK 빌드 통과 | 60·120Hz·HDR·fold/설치 후 동작: 실제 기기 gate |
 
 ## 검토 순서
-1. Android SDK가 있는 환경에서 `testDebugUnitTest`, `lintDebug`, `assembleDebug`를 먼저 실행합니다.
+1. `testDebugUnitTest`, `lintDebug`, `assembleDebug`의 CI 통과 결과와 아래 APK SHA를 확인합니다.
 2. A 지연/B 성공/A release fixture와 GL release 지연을 계측합니다.
 3. 잠금화면/미디어 카드의 제목 옵션 및 TalkBack 조작 3초 이상을 확인합니다.
 4. 24/30/60fps, 회전/PiP/자막/배속/장시간 발열/오디오 동기를 기존 기능과 비교합니다.
@@ -96,3 +96,38 @@
 진단 목적의 debug APK, 단위 테스트 XML/HTML, lint 보고서, Gradle 로그를 commit SHA가 포함된 Actions artifact로 7일 보관합니다. APK가 생성되면 SHA-256과 `apksigner verify --verbose --print-certs` 출력도 남깁니다. 기본 Android debug 서명만 사용하고 release 서명/배포/비밀 키/기기 설치/자동 병합은 추가하지 않습니다. SDK나 외부 의존성 상태에 문제가 있으면 이를 실제 실패로 기록합니다. 실행 링크와 정확한 SHA는 최종 검증 결과에 함께 제공합니다.
 
 첫 Actions 실행 [36816872941](https://github.com/paul93626/GrokPlayer/actions/runs/36816872941)은 `418fa49c736fa42da29ddd69b2815a84ee8f886f`에서 SDK 준비 단계의 `sdkmanager: command not found`로 끝났습니다. 실제 사용된 ubuntu-24.04 이미지의 공식 설치 목록에 SDK 36.1/build-tools 36.0.0이 이미 있으므로 설치 명령을 제거하고 해당 파일의 존재를 검증하도록 수정했습니다. 새 SDK 라이선스를 수락하거나 SDK 버전을 낮추지 않습니다. 첫 실행에서는 Gradle/테스트/lint/APK 단계가 실행되지 않았고 APK도 생성되지 않았습니다.
+
+
+## 실제 APK·전체 단위 테스트·lint 결과 (2026-10-01)
+
+- 빌드 브랜치: `improve/playback-safety-20261001`
+- 검증된 코드/워크플로 커밋: [`cec86555f1b904d55404921e67ba51bcbcc0b95f`](https://github.com/paul93626/GrokPlayer/commit/cec86555f1b904d55404921e67ba51bcbcc0b95f)
+- 실제 실행: [Android review checks #2 / 36816992427](https://github.com/paul93626/GrokPlayer/actions/runs/36816992427)
+- 실행 명령: `bash gradlew testDebugUnitTest lintDebug assembleDebug --continue --no-daemon --stacktrace`
+- 결과: **BUILD SUCCESSFUL**, 7분 16초, 53개 task 실행. 실제 runner의 사전 설치 SDK 확인부터 artifact 업로드까지 성공했습니다.
+- 단위 테스트: JUnit XML 8개 suite의 **45개 전부 통과**, failures/errors/skipped 각 0. 이번 guard/bookmark 15개와 기존 테스트 30개를 함께 실행했습니다.
+- lint: **오류 0, 경고 7**. `OldTargetApi` 1개와 의존성 새 버전 권고 `GradleDependency` 6개입니다. 경고를 숨기거나 lint 기준을 완화하지 않았고 이 검증을 위해 의존성을 변경하지 않았습니다.
+- APK 공개 서명 검증: `apksigner verify --verbose --print-certs` 성공, APK Signature Scheme v2, signer 1개, `C=US, O=Android, CN=Android Debug`.
+
+### 빌드된 파일과 식별 정보
+
+[APK·unit/lint 보고서·로그 ZIP 다운로드](https://github.com/paul93626/GrokPlayer/actions/runs/36816992427/artifacts/11142430640). 이 Actions artifact는 2026-10-08 04:58:06 UTC에 만료 예정입니다.
+
+| 항목 | 실제 산출물 값 |
+|---|---|
+| variant / 파일 | debug / `app/build/outputs/apk/debug/app-debug.apk` |
+| package | `com.grokplayer` |
+| versionName / versionCode | `1.0.0` / `1` |
+| min SDK / target SDK | `26` / `36` |
+| ABI | arm64-v8a, armeabi-v7a, x86, x86_64 |
+| APK 크기 | 24,453,122 bytes |
+| APK SHA-256 | `d76634e444ad08e177b9a4c7dbe31179ad76aeba7b202a7f6755394e304c6056` |
+| debug 공개 인증서 SHA-256 | `eef0e1606c192b2625ddc4d91ba7789a9de663e40f7e4d6383a7a9214f435735` |
+| artifact ZIP 크기 | 23,499,074 bytes |
+| artifact ZIP SHA-256 | `8c36ea510f355d59573aec954837c43c8b58f72b070de1a2b966a9712b696092` |
+
+artifact를 내려받아 ZIP SHA-256과 APK 자체 SHA-256을 다시 계산했고, CI에서 기록한 값과 모두 일치했습니다. 위 버전/SDK/ABI는 소스 추정이 아니라 `aapt dump badging`으로 실제 APK manifest에서 읽었습니다. 이 보고서 결과 추가는 문서만 변경하며, 위 APK가 생성된 정확한 커밋은 `cec86555f1b904d55404921e67ba51bcbcc0b95f`입니다.
+
+### 남은 검증 범위
+
+이 APK는 CI runner가 생성한 기본 debug 인증서로 서명되었습니다. 기존에 설치한 앱과 서명 키가 같다고 확인하지 않았으므로 덮어쓰기 설치를 보장하지 않습니다. 사용자 기기 연결/ADB/설치는 수행하지 않았습니다. release 서명·키 보관·배포 설정도 변경하지 않았습니다. GPU/codec/회전/PiP/잠금화면·Bluetooth 제목/TalkBack/장시간 재생과 사용자 기록 복구는 위 상태표의 실기기·설계 후속 항목으로 남습니다.
