@@ -16,6 +16,8 @@
     <string name="lib_sort_name">Name</string>
     <string name="lib_sort_duration">Duration</string>
     <string name="lib_sort_size">Size</string>
+    <string name="lib_sort_recent">Recently played</string>
+    <string name="lib_continue_watching">Continue watching</string>
     <string name="lib_sort_asc">Ascending</string>
     <string name="lib_sort_desc">Descending</string>
     <string name="lib_refresh">Refresh</string>

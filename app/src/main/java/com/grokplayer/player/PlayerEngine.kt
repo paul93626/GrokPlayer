@@ -4,9 +4,18 @@ package com.grokplayer.player
 
 import android.app.Application
 import android.app.PendingIntent
+import android.content.ContentValues
+import android.content.Context
 import android.content.Intent
+import android.graphics.Bitmap
 import android.media.audiofx.Equalizer
 import android.net.Uri
+import android.os.Build
+import android.os.Environment
+import android.os.Handler
+import android.os.Looper
+import android.provider.MediaStore
+import android.view.PixelCopy
 import android.view.Surface
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
@@ -52,6 +61,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import java.io.IOException
 
 data class PlayerUiState(
     val playing: Boolean = false,
@@ -77,6 +87,7 @@ data class PlayerUiState(
     val audioMime: String? = null,
     val audioSessionId: Int = 0,
     val cues: List<Cue> = emptyList(),
+    val subtitleDelayMs: Long = 0L,
     val repeatMode: Int = Player.REPEAT_MODE_OFF,
     val abA: Long? = null,
     val abB: Long? = null,
@@ -115,6 +126,18 @@ data class EqualizerUi(
     val bands: List<EqBand> = emptyList(),
     val currentPreset: Int = -1,
 )
+
+/**
+ * Pops every pending cue group due at [positionMs] (shifted by [delayMs]) and returns the
+ * last popped one, so a later group is never overwritten by an earlier one. Null if none is due.
+ */
+internal fun dueCues(pending: ArrayDeque<CueGroup>, positionMs: Long, delayMs: Long): CueGroup? {
+    var due: CueGroup? = null
+    while (pending.isNotEmpty() && pending.first().presentationTimeUs / 1000L + delayMs <= positionMs) {
+        due = pending.removeFirst()
+    }
+    return due
+}
 
 @UnstableApi
 class PlayerEngine(
@@ -170,6 +193,9 @@ class PlayerEngine(
     private var displaySurface: Surface? = null
     private var displayW = 0
     private var displayH = 0
+    private var subtitleDelayMs = 0L
+    /** Cue groups held back by [subtitleDelayMs]; drained by [dueCues] from [publishProgress]. */
+    private val pendingCues = ArrayDeque<CueGroup>()
     private var abA: Long? = null
     private var abB: Long? = null
     private var abMediaKey: String? = null
@@ -231,7 +257,17 @@ class PlayerEngine(
 
         override fun onCues(cueGroup: CueGroup) {
             if (released) return
+            if (subtitleDelayMs > 0L) {
+                pendingCues.addLast(cueGroup)
+                return
+            }
             _state.update { it.copy(cues = cueGroup.cues) }
+        }
+
+        override fun onPositionDiscontinuity(oldPosition: Player.PositionInfo, newPosition: Player.PositionInfo, reason: Int) {
+            // Seeks from the media session or system controls bypass seekTo, so catch them here too.
+            if (released || reason != Player.DISCONTINUITY_REASON_SEEK) return
+            clearDelayedCues()
         }
 
         override fun onAudioSessionIdChanged(audioSessionId: Int) {
@@ -249,16 +285,20 @@ class PlayerEngine(
 
         override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
             if (released) return
+            // Unconditional: a repeat-one replay keeps the same key but must not inherit stale groups.
+            pendingCues.clear()
             val key = mediaItem?.localConfiguration?.uri?.toString()
             if (key != abMediaKey) {
                 abA = null
                 abB = null
                 abMediaKey = key
+                subtitleDelayMs = 0L
                 _state.update {
                     it.copy(
                         abA = null,
                         abB = null,
                         cues = emptyList(),
+                        subtitleDelayMs = 0L,
                         // Keep the frame size: ExoPlayer only reports it again when it changes,
                         // so zeroing here left the next same-size video without its quality badge.
                         videoMime = null,
@@ -382,6 +422,46 @@ class PlayerEngine(
         if (!released) host.setDisplaySize(width, height)
     }
 
+    /** Copies the current video frame from the display surface into Pictures/GrokPlayer. [onDone] runs on the main thread. */
+    fun saveScreenshot(context: Context, onDone: (Boolean) -> Unit) {
+        val surface = displaySurface
+        val width = _state.value.videoWidth
+        val height = _state.value.videoHeight
+        if (released || surface == null || width <= 0 || height <= 0) {
+            onDone(false)
+            return
+        }
+        val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+        PixelCopy.request(surface, bitmap, { result ->
+            if (result != PixelCopy.SUCCESS) {
+                bitmap.recycle()
+                onDone(false)
+            } else {
+                scope.launch(Dispatchers.IO) {
+                    val saved = saveBitmapToMediaStore(context, bitmap)
+                    bitmap.recycle()
+                    withContext(Dispatchers.Main) { onDone(saved) }
+                }
+            }
+        }, Handler(Looper.getMainLooper()))
+    }
+
+    // note: positive delay only; showing cues earlier needs lookahead media3 doesn't expose.
+    /** Subtitle delay in ms, clamped to 0..10 s. */
+    fun setSubtitleDelay(ms: Long) {
+        if (released) return
+        val safe = ms.coerceIn(0L, 10_000L)
+        subtitleDelayMs = safe
+        pendingCues.clear()
+        _state.update { it.copy(subtitleDelayMs = safe, cues = emptyList()) }
+    }
+
+    private fun clearDelayedCues() {
+        pendingCues.clear()
+        if (subtitleDelayMs == 0L) return
+        _state.update { it.copy(cues = emptyList()) }
+    }
+
     fun setAspect(mode: AspectMode) {
         if (released) return
         host.setAspectMode(mode)
@@ -393,6 +473,7 @@ class PlayerEngine(
         val dur = positiveDuration(player.duration)
         val target = if (dur > 0L) positionMs.coerceIn(0L, dur) else positionMs.coerceAtLeast(0L)
         player.seekTo(target)
+        clearDelayedCues()
         _state.update { it.copy(positionMs = target, ended = false) }
     }
 
@@ -779,6 +860,9 @@ class PlayerEngine(
                 current.copy(positionMs = position, durationMs = duration, bufferedMs = buffered)
             }
         }
+        if (pendingCues.isNotEmpty()) {
+            dueCues(pendingCues, position, subtitleDelayMs)?.let { due -> _state.update { it.copy(cues = due.cues) } }
+        }
         val start = abA
         val end = abB
         if (start != null && end != null && end > start && position >= end) {
@@ -965,6 +1049,29 @@ class PlayerEngine(
             }
         }
         _equalizer.value = EqualizerUi()
+    }
+
+    private fun saveBitmapToMediaStore(context: Context, bitmap: Bitmap): Boolean {
+        val values = ContentValues().apply {
+            put(MediaStore.Images.Media.DISPLAY_NAME, "GrokPlayer_${System.currentTimeMillis()}.png")
+            put(MediaStore.Images.Media.MIME_TYPE, "image/png")
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                put(MediaStore.Images.Media.RELATIVE_PATH, Environment.DIRECTORY_PICTURES + "/GrokPlayer")
+            }
+        }
+        return try {
+            val resolver = context.contentResolver
+            val uri = resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values) ?: return false
+            val written = resolver.openOutputStream(uri)?.use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) } ?: false
+            if (!written) runCatching { resolver.delete(uri, null, null) }
+            written
+        } catch (_: IOException) {
+            false
+        } catch (_: SecurityException) {
+            false
+        } catch (_: IllegalArgumentException) {
+            false
+        }
     }
 
     private fun describe(error: PlaybackException): String {

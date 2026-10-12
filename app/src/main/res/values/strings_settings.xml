@@ -66,6 +66,7 @@
     <string name="settings_orientation_sensor">Sensor</string>
     <string name="settings_orientation_landscape">Landscape</string>
     <string name="settings_orientation_portrait">Portrait</string>
+    <string name="settings_orientation_video">Match video</string>
     <string name="settings_orientation_subtitle">Sensor follows the device. Landscape and portrait stay locked.</string>
 
     <string name="settings_remember_brightness">Remember brightness</string>

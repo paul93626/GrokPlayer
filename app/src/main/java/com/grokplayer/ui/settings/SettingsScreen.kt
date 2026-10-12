@@ -385,6 +385,7 @@ private fun DisplaySection(
                 OrientationLock.SENSOR to stringResource(R.string.settings_orientation_sensor),
                 OrientationLock.LANDSCAPE to stringResource(R.string.settings_orientation_landscape),
                 OrientationLock.PORTRAIT to stringResource(R.string.settings_orientation_portrait),
+                OrientationLock.VIDEO to stringResource(R.string.settings_orientation_video),
             ),
             selected = prefs.orientation,
             onSelect = { orientation ->

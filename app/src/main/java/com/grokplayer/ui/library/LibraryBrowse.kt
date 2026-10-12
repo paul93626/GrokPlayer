@@ -106,10 +106,12 @@ internal fun LibraryBrowser(
     onOpenFolder: (String?) -> Unit,
     onPlay: (queue: List<VideoItem>, index: Int) -> Unit,
     modifier: Modifier = Modifier,
+    /** Scrolls above the all-videos grid/list only; folder views ignore it. */
+    header: (@Composable () -> Unit)? = null,
 ) {
     BoxWithConstraints(modifier) {
         when {
-            tab == LibraryTab.Videos -> VideoCollection(grid, videos, bookmarks, imageLoader, showFolder = true) { onPlay(videos, it) }
+            tab == LibraryTab.Videos -> VideoCollection(grid, videos, bookmarks, imageLoader, showFolder = true, header = header) { onPlay(videos, it) }
             showPaths -> FolderTree(videos, bookmarks, imageLoader, sort, ascending, onPlay)
             maxWidth >= 600.dp -> FolderTwoPane(grid, videos, bookmarks, imageLoader, sort, ascending, openFolderId, onOpenFolder, onPlay)
             else -> FolderBrowser(grid, videos, bookmarks, imageLoader, sort, ascending, openFolderId, onOpenFolder, onPlay)
@@ -181,12 +183,13 @@ private fun VideoCollection(
     bookmarks: Map<String, Bookmark>,
     imageLoader: ImageLoader,
     showFolder: Boolean,
+    header: (@Composable () -> Unit)? = null,
     onPlay: (Int) -> Unit,
 ) {
     if (grid) {
-        VideoGrid(videos, bookmarks, imageLoader, onPlay, Modifier.fillMaxSize(), showFolder = showFolder)
+        VideoGrid(videos, bookmarks, imageLoader, onPlay, Modifier.fillMaxSize(), showFolder = showFolder, header = header)
     } else {
-        VideoList(videos, bookmarks, imageLoader, Modifier.fillMaxSize(), showFolder = showFolder, onPlay = onPlay)
+        VideoList(videos, bookmarks, imageLoader, Modifier.fillMaxSize(), showFolder = showFolder, onPlay = onPlay, header = header)
     }
 }
 

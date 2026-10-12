@@ -50,7 +50,11 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.union
@@ -113,6 +117,7 @@ import com.grokplayer.data.loadHiddenVideos
 import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.runtime.rememberCoroutineScope
 import kotlinx.coroutines.launch
+import com.grokplayer.domain.Bookmark
 import com.grokplayer.domain.UserPrefs
 import com.grokplayer.domain.VideoItem
 import com.grokplayer.ui.LocalUserPreferences
@@ -215,7 +220,8 @@ fun LibraryScreen(
         }
     }
 
-    val ordered = remember(videos, sortField, ascending) { videos.arranged(sortField, ascending) }
+    val ordered = remember(videos, sortField, ascending, bookmarks) { videos.arranged(sortField, ascending, bookmarks) }
+    val continueItems = remember(videos, bookmarks) { videos.continueWatching(bookmarks) }
     val shown = remember(ordered, query, tab, openFolderId, showPaths, unknownFolder) {
         val scoped = if (tab == LibraryTab.Folders && !showPaths && !openFolderId.isNullOrEmpty()) {
             ordered.filter { isWithinFolder(libraryFolderPath(it, unknownFolder), openFolderId.orEmpty()) }
@@ -489,20 +495,29 @@ fun LibraryScreen(
                                 )
                             }
                         } else {
-                            VideoSelectionHost(onChanged = refresh, modifier = Modifier.weight(1f)) { LibraryBrowser(
-                                tab = activeTab,
-                                grid = grid,
-                                showPaths = showPaths,
-                                sort = sortField,
-                                ascending = ascending,
-                                videos = shown,
-                                bookmarks = bookmarks,
-                                imageLoader = imageLoader,
-                                openFolderId = openFolderId,
-                                onOpenFolder = { openFolderId = it; query = "" },
-                                onPlay = onPlay,
-                                modifier = Modifier.fillMaxSize(),
-                            ) }
+                            VideoSelectionHost(onChanged = refresh, modifier = Modifier.weight(1f)) {
+                                // The row scrolls with the grid; hidden while selecting so taps stay selection taps.
+                                val selecting = LocalVideoSelection.current?.active == true
+                                LibraryBrowser(
+                                    tab = activeTab,
+                                    grid = grid,
+                                    showPaths = showPaths,
+                                    sort = sortField,
+                                    ascending = ascending,
+                                    videos = shown,
+                                    bookmarks = bookmarks,
+                                    imageLoader = imageLoader,
+                                    openFolderId = openFolderId,
+                                    onOpenFolder = { openFolderId = it; query = "" },
+                                    onPlay = onPlay,
+                                    modifier = Modifier.fillMaxSize(),
+                                    header = if (activeTab == LibraryTab.Videos && !searching && query.isBlank() && !selecting && continueItems.isNotEmpty()) {
+                                        ({ ContinueWatchingRow(continueItems, bookmarks, imageLoader, onPlay) })
+                                    } else {
+                                        null
+                                    },
+                                )
+                            }
                         }
                     }
                 }
@@ -576,11 +591,45 @@ private fun OverflowItem(
     )
 }
 
+@Composable
+private fun ContinueWatchingRow(
+    queue: List<VideoItem>,
+    bookmarks: Map<String, Bookmark>,
+    imageLoader: ImageLoader,
+    onPlay: (queue: List<VideoItem>, index: Int) -> Unit,
+) {
+    // Sits inside the grid/list's own content padding, so no horizontal inset here.
+    Column(Modifier.fillMaxWidth().padding(top = Space.s)) {
+        Text(
+            text = stringResource(R.string.lib_continue_watching),
+            color = TextPrimary,
+            style = MaterialTheme.typography.titleSmall,
+        )
+        LazyRow(
+            contentPadding = PaddingValues(vertical = Space.s),
+            horizontalArrangement = Arrangement.spacedBy(Space.s),
+        ) {
+            itemsIndexed(queue, key = { _, item -> item.uri.toString() }) { index, item ->
+                Box(Modifier.width(160.dp)) {
+                    VideoGridItem(
+                        item = item,
+                        bookmark = bookmarks[item.uri.toString()],
+                        imageLoader = imageLoader,
+                        showFolder = true,
+                        onClick = { onPlay(queue, index) },
+                    )
+                }
+            }
+        }
+    }
+}
+
 private fun sortLabelId(sort: LibrarySort): Int = when (sort) {
     LibrarySort.Date -> R.string.lib_sort_date
     LibrarySort.Name -> R.string.lib_sort_name
     LibrarySort.Duration -> R.string.lib_sort_duration
     LibrarySort.Size -> R.string.lib_sort_size
+    LibrarySort.Recent -> R.string.lib_sort_recent
 }
 
 @Composable
@@ -624,6 +673,12 @@ private fun SortMenu(
             selected = selectedField == LibrarySort.Size,
             ascending = selectedAscending,
             onClick = { selectedField = LibrarySort.Size },
+        )
+        SortRow(
+            label = stringResource(R.string.lib_sort_recent),
+            selected = selectedField == LibrarySort.Recent,
+            ascending = selectedAscending,
+            onClick = { selectedField = LibrarySort.Recent },
         )
         HorizontalDivider()
         SortRow(stringResource(R.string.lib_sort_asc), selectedAscending, true) { selectedAscending = true }

@@ -66,6 +66,7 @@
     <string name="settings_orientation_sensor">자동 회전</string>
     <string name="settings_orientation_landscape">가로</string>
     <string name="settings_orientation_portrait">세로</string>
+    <string name="settings_orientation_video">영상 비율에 맞춤</string>
     <string name="settings_orientation_subtitle">자동 회전은 기기 방향을 따릅니다. 가로와 세로는 그 방향으로 고정됩니다.</string>
 
     <string name="settings_remember_brightness">밝기 기억</string>

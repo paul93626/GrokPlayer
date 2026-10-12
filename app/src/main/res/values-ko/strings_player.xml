@@ -149,5 +149,15 @@
     <string name="player_hud_path_direct">직접 출력 (시스템 스케일러)</string>
     <string name="player_hud_path_gpu">GPU 셰이더</string>
     <string name="player_quality_info">재생 정보 보기</string>
+    <string name="player_sheet_queue">재생목록</string>
+    <string name="player_queue">재생목록</string>
+    <string name="player_queue_empty">재생목록이 비어 있습니다</string>
+    <string name="player_subtitle_delay">자막 지연</string>
+    <string name="player_subtitle_delay_hint">자막이 너무 빨리 나올 때 늦춥니다</string>
+    <string name="player_decoder">디코더</string>
+    <string name="player_background">백그라운드 재생</string>
+    <string name="player_screenshot">스크린샷</string>
+    <string name="player_screenshot_saved">사진/GrokPlayer에 저장했습니다</string>
+    <string name="player_screenshot_failed">스크린샷을 저장하지 못했습니다</string>
 </resources>
 

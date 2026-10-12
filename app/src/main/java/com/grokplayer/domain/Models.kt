@@ -23,6 +23,8 @@ enum class OrientationLock {
     SENSOR,
     LANDSCAPE,
     PORTRAIT,
+    /** Landscape when the video is wider than tall, portrait otherwise. */
+    VIDEO,
 }
 
 enum class AspectMode {

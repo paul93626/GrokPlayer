@@ -23,6 +23,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -100,6 +101,7 @@ internal fun VideoGrid(
     onPlay: (index: Int) -> Unit,
     modifier: Modifier = Modifier,
     showFolder: Boolean = true,
+    header: (@Composable () -> Unit)? = null,
 ) {
     BoxWithConstraints(modifier) {
         // Compact phone 2 · medium (unfolded portrait / small tablet) 3 · expanded 4 · very wide 5.
@@ -116,6 +118,9 @@ internal fun VideoGrid(
             horizontalArrangement = Arrangement.spacedBy(Space.m),
             verticalArrangement = Arrangement.spacedBy(Space.l),
         ) {
+            header?.let { content ->
+                item(key = "header", span = { GridItemSpan(maxLineSpan) }) { content() }
+            }
             itemsIndexed(
                 items = videos,
                 key = { index, item -> "$index:${item.id}:${item.uri}" },
@@ -140,12 +145,16 @@ internal fun VideoList(
     modifier: Modifier = Modifier,
     showFolder: Boolean = true,
     onPlay: (index: Int) -> Unit,
+    header: (@Composable () -> Unit)? = null,
 ) {
     BoxWithConstraints(modifier) {
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
             contentPadding = wideListPadding(maxWidth),
         ) {
+            header?.let { content ->
+                item(key = "header") { content() }
+            }
             itemsIndexed(
                 items = videos,
                 key = { index, item -> "$index:${item.id}:${item.uri}" },
@@ -253,7 +262,7 @@ private fun wideListPadding(maxWidth: Dp): PaddingValues {
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun VideoGridItem(
+internal fun VideoGridItem(
     item: VideoItem,
     bookmark: Bookmark?,
     imageLoader: ImageLoader,
