@@ -1,8 +1,22 @@
 package com.grokplayer.ui.library
 
 import android.content.Intent
+import androidx.compose.ui.platform.LocalConfiguration
+import android.database.ContentObserver
+import android.os.Handler
+import android.os.Looper
+import android.provider.MediaStore
+import android.os.storage.StorageManager
+import androidx.compose.runtime.DisposableEffect
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.viewmodel.compose.viewModel
+import com.grokplayer.data.canScanHiddenFolders
+import coil.ImageLoader
 import android.net.Uri
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material.icons.automirrored.filled.ViewList
 import androidx.compose.material.icons.filled.AccountTree
 import androidx.compose.material.icons.filled.GridView
@@ -56,7 +70,6 @@ import androidx.compose.material.icons.filled.Movie
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
-import androidx.compose.material.icons.automirrored.filled.Sort
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -118,17 +131,37 @@ import java.util.Locale
 fun LibraryScreen(
     onPlay: (queue: List<VideoItem>, index: Int) -> Unit,
     onOpenSettings: () -> Unit,
+    imageLoader: ImageLoader,
 ) {
     val repository = LocalVideoRepository.current
     val preferences = LocalUserPreferences.current
     val prefs by preferences.prefs.collectAsState(initial = UserPrefs())
     val context = LocalContext.current
     val access = rememberVideoAccess()
-    val imageLoader = rememberVideoImageLoader()
+    val application = context.applicationContext
+    val model = viewModel { LibraryViewModel(repository::loadVideos) { loadHiddenVideos(application, it) } }
+    val library by model.state.collectAsState()
+    val videos = library.videos
+    val loading = library.loading
+    val blocked = library.blocked
+    var hiddenAllowed by remember { mutableStateOf(canScanHiddenFolders()) }
+    val lifecycleOwner = LocalLifecycleOwner.current
+    // Storage/permission changes invalidate cached hidden paths before they can be shown again.
+    fun storageStamp() = application.getSystemService(StorageManager::class.java)?.storageVolumes
+        ?.joinToString { "${it.uuid}:${it.state}" }.orEmpty()
+    var volumes by remember { mutableStateOf(storageStamp()) }
+    DisposableEffect(lifecycleOwner, model) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                hiddenAllowed = canScanHiddenFolders()
+                val next = storageStamp()
+                if (volumes != next) { model.invalidate(); volumes = next }
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
     val bookmarks by repository.bookmarks().collectAsState(initial = emptyMap())
-    var videos by remember { mutableStateOf<List<VideoItem>>(emptyList()) }
-    var loading by remember { mutableStateOf(access.granted) }
-    var blocked by remember { mutableStateOf(!access.granted) }
     var reload by remember { mutableIntStateOf(0) }
     var searching by rememberSaveable { mutableStateOf(false) }
     var query by rememberSaveable { mutableStateOf("") }
@@ -137,7 +170,7 @@ fun LibraryScreen(
     var sortMenu by remember { mutableStateOf(false) }
     var tabName by rememberSaveable { mutableStateOf(LibraryTab.Folders.name) }
     val tab = LibraryTab.entries.firstOrNull { it.name == tabName } ?: LibraryTab.Folders
-    var grid by rememberSaveable { mutableStateOf(true) }
+    var grid by rememberSaveable { mutableStateOf(false) }
     var showPaths by rememberSaveable { mutableStateOf(false) }
     var openFolderId by rememberSaveable { mutableStateOf<String?>(null) }
     var overflow by remember { mutableStateOf(false) }
@@ -147,6 +180,7 @@ fun LibraryScreen(
     val sortField = LibrarySort.entries.firstOrNull { it.name == sortFieldName } ?: LibrarySort.Date
     val focusManager = LocalFocusManager.current
     val loadingLabel = stringResource(R.string.lib_loading)
+    val unknownFolder = stringResource(R.string.lib_unknown_folder)
 
     val openDocument = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri == null) return@rememberLauncherForActivityResult
@@ -172,42 +206,48 @@ fun LibraryScreen(
         )
     }
 
-    LaunchedEffect(access.granted, reload, prefs.showHidden) {
-        if (!access.granted) {
-            blocked = true
-            loading = false
-            return@LaunchedEffect
+    LaunchedEffect(access.granted, reload, prefs.showHidden, hiddenAllowed, volumes) {
+        model.load(access.granted, prefs.showHidden, hiddenAllowed)
+    }
+    LaunchedEffect(videos, loading) {
+        if (!loading) openFolderId?.let { path ->
+            if (videos.none { isWithinFolder(libraryFolderPath(it, unknownFolder), path) }) openFolderId = null
         }
-        loading = true
-        blocked = false
-        try {
-            val indexed = repository.loadVideos()
-            videos = indexed
-            if (prefs.showHidden) {
-                val hidden = try {
-                    loadHiddenVideos(context, indexed)
-                } catch (_: SecurityException) {
-                    emptyList() // All files access was revoked; show the indexed library only.
-                }
-                videos = indexed + hidden
-            }
-            blocked = false
-        } catch (_: SecurityException) {
-            videos = emptyList()
-            blocked = true
-        }
-        // A folder that vanished (deleted, permission changed) must not stay "open" invisibly.
-        openFolderId?.let { id -> if (videos.none { it.bucketId.ifBlank { "unknown" } == id }) openFolderId = null }
-        loading = false
     }
 
-    val shown = remember(videos, query, sortField, ascending) {
-        videos.matchingQuery(query).arranged(sortField, ascending)
+    val ordered = remember(videos, sortField, ascending) { videos.arranged(sortField, ascending) }
+    val shown = remember(ordered, query, tab, openFolderId, showPaths, unknownFolder) {
+        val scoped = if (tab == LibraryTab.Folders && !showPaths && !openFolderId.isNullOrEmpty()) {
+            ordered.filter { isWithinFolder(libraryFolderPath(it, unknownFolder), openFolderId.orEmpty()) }
+        } else ordered
+        if (query.isBlank()) scoped else scoped.filter {
+            it.displayName.contains(query, ignoreCase = true) ||
+                (tab == LibraryTab.Folders && libraryFolderPath(it, unknownFolder).contains(query, ignoreCase = true))
+        }
     }
+
     val refresh = {
         access.recheck()
+        model.invalidate()
         reload++
         Unit
+    }
+    // Coalesce indexed-media changes; hidden filesystem changes use explicit refresh.
+    DisposableEffect(model, context) {
+        val handler = Handler(Looper.getMainLooper())
+        val refreshMedia = Runnable { model.invalidate(); reload++ }
+        val observer = object : ContentObserver(handler) {
+            override fun onChange(selfChange: Boolean) {
+                handler.removeCallbacks(refreshMedia)
+                handler.postDelayed(refreshMedia, 300)
+            }
+        }
+        context.contentResolver.registerContentObserver(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, true, observer)
+        onDispose {
+            context.contentResolver.unregisterContentObserver(observer)
+            handler.removeCallbacks(refreshMedia)
+            model.stopLoading()
+        }
     }
     val scope = rememberCoroutineScope()
     val toggleHidden = rememberShowHiddenToggle(prefs.showHidden) { on ->
@@ -325,35 +365,33 @@ fun LibraryScreen(
                 }
             },
             extraBar = {
-                if (!searching || query.isBlank()) {
-                    PrimaryTabRow(
-                        selectedTabIndex = tab.ordinal,
-                        containerColor = Color.Transparent,
-                        contentColor = TextPrimary,
-                        indicator = {
-                            TabRowDefaults.PrimaryIndicator(
-                                modifier = Modifier.tabIndicatorOffset(tab.ordinal, matchContentSize = true),
-                                color = Accent,
-                            )
-                        },
-                        divider = { HorizontalDivider(color = Hairline) },
-                    ) {
-                        LibraryTab.entries.forEach { entry ->
-                            Tab(
-                                selected = entry == tab,
-                                onClick = { tabName = entry.name },
-                                selectedContentColor = TextPrimary,
-                                unselectedContentColor = TextMuted,
-                                text = {
-                                    Text(
-                                        text = stringResource(
-                                            if (entry == LibraryTab.Folders) R.string.lib_tab_folders else R.string.lib_tab_videos,
-                                        ),
-                                        style = MaterialTheme.typography.titleSmall,
-                                    )
-                                },
-                            )
-                        }
+                PrimaryTabRow(
+                    selectedTabIndex = tab.ordinal,
+                    containerColor = Color.Transparent,
+                    contentColor = TextPrimary,
+                    indicator = {
+                        TabRowDefaults.PrimaryIndicator(
+                            modifier = Modifier.tabIndicatorOffset(tab.ordinal, matchContentSize = true),
+                            color = Accent,
+                        )
+                    },
+                    divider = { HorizontalDivider(color = Hairline) },
+                ) {
+                    LibraryTab.entries.forEach { entry ->
+                        Tab(
+                            selected = entry == tab,
+                            onClick = { tabName = entry.name },
+                            selectedContentColor = TextPrimary,
+                            unselectedContentColor = TextMuted,
+                            text = {
+                                Text(
+                                    text = stringResource(
+                                        if (entry == LibraryTab.Folders) R.string.lib_tab_folders else R.string.lib_tab_videos,
+                                    ),
+                                    style = MaterialTheme.typography.titleSmall,
+                                )
+                            },
+                        )
                     }
                 }
             },
@@ -381,25 +419,33 @@ fun LibraryScreen(
                         onAction = { openDocument.launch(arrayOf("video/*")) },
                     )
                     else -> Column(Modifier.fillMaxSize()) {
-                        val searchingNow = searching && query.isNotBlank()
-                        val activeTab = if (searchingNow) LibraryTab.Videos else tab
-                        val folderCount = remember(shown) { shown.map { it.bucketId.ifBlank { "unknown" } }.distinct().size }
-                        val openCount = openFolderId
-                            ?.let { id -> shown.count { it.bucketId.ifBlank { "unknown" } == id } }
-                            ?.takeIf { it > 0 }
+                        val activeTab = tab
+                        // Matches LibraryBrowser: the two-pane layout lists every folder that holds videos.
+                        val twoPane = LocalConfiguration.current.screenWidthDp >= 600
+                        val folderCount = remember(shown, openFolderId, unknownFolder, twoPane) {
+                            if (twoPane) {
+                                shown.map { libraryFolderPath(it, unknownFolder) }.distinct().size
+                            } else {
+                                shown.mapNotNull { directChildFolderPath(libraryFolderPath(it, unknownFolder), openFolderId.orEmpty()) }.distinct().size
+                            }
+                        }
+                        val openCount = shown.count { libraryFolderPath(it, unknownFolder) == openFolderId.orEmpty() }
                         Row(
                             modifier = Modifier
+                                .widthIn(max = 960.dp)
                                 .fillMaxWidth()
+                                .align(Alignment.CenterHorizontally)
                                 .heightIn(min = 48.dp)
                                 .padding(start = Space.l, end = Space.xs),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             Text(
                                 text = when {
-                                    activeTab == LibraryTab.Folders && !showPaths && openCount != null ->
-                                        pluralStringResource(R.plurals.lib_video_count, openCount, openCount)
                                     activeTab == LibraryTab.Folders && !showPaths ->
-                                        pluralStringResource(R.plurals.lib_folders_count, folderCount, folderCount)
+                                        listOfNotNull(
+                                            if (folderCount > 0) pluralStringResource(R.plurals.lib_folders_count, folderCount, folderCount) else null,
+                                            if (openCount > 0) pluralStringResource(R.plurals.lib_video_count, openCount, openCount) else null,
+                                        ).joinToString(" · ").ifEmpty { pluralStringResource(R.plurals.lib_video_count, 0, 0) }
                                     else -> pluralStringResource(R.plurals.lib_video_count, shown.size, shown.size)
                                 },
                                 color = TextMuted,
@@ -414,8 +460,8 @@ fun LibraryScreen(
                                         style = MaterialTheme.typography.labelLarge,
                                     )
                                     Icon(
-                                        imageVector = Icons.AutoMirrored.Filled.Sort,
-                                        contentDescription = stringResource(R.string.lib_sort),
+                                        imageVector = if (ascending) Icons.Filled.ArrowUpward else Icons.Filled.ArrowDownward,
+                                        contentDescription = stringResource(if (ascending) R.string.lib_sort_asc else R.string.lib_sort_desc),
                                         tint = TextPrimary,
                                         modifier = Modifier
                                             .padding(start = Space.xs)
@@ -427,19 +473,15 @@ fun LibraryScreen(
                                     current = sortField,
                                     ascending = ascending,
                                     onDismiss = { sortMenu = false },
-                                    onPick = { next ->
-                                        if (sortField == next) {
-                                            ascending = !ascending
-                                        } else {
-                                            sortFieldName = next.name
-                                            ascending = initialAscending(next)
-                                        }
+                                    onPick = { next, direction ->
+                                        sortFieldName = next.name
+                                        ascending = direction
                                         sortMenu = false
                                     },
                                 )
                             }
                         }
-                        if (shown.isEmpty()) {
+                        if (shown.isEmpty() && (activeTab == LibraryTab.Videos || showPaths)) {
                             Box(Modifier.fillMaxSize().weight(1f)) {
                                 LibraryMessage(
                                     icon = Icons.Filled.Search,
@@ -447,18 +489,20 @@ fun LibraryScreen(
                                 )
                             }
                         } else {
-                            LibraryBrowser(
+                            VideoSelectionHost(onChanged = refresh, modifier = Modifier.weight(1f)) { LibraryBrowser(
                                 tab = activeTab,
                                 grid = grid,
                                 showPaths = showPaths,
+                                sort = sortField,
+                                ascending = ascending,
                                 videos = shown,
                                 bookmarks = bookmarks,
                                 imageLoader = imageLoader,
                                 openFolderId = openFolderId,
-                                onOpenFolder = { openFolderId = it },
+                                onOpenFolder = { openFolderId = it; query = "" },
                                 onPlay = onPlay,
-                                modifier = Modifier.weight(1f),
-                            )
+                                modifier = Modifier.fillMaxSize(),
+                            ) }
                         }
                     }
                 }
@@ -545,38 +589,47 @@ private fun SortMenu(
     current: LibrarySort,
     ascending: Boolean,
     onDismiss: () -> Unit,
-    onPick: (LibrarySort) -> Unit,
+    onPick: (LibrarySort, Boolean) -> Unit,
 ) {
-    DropdownMenu(
-        expanded = expanded,
+    if (!expanded) return
+    var selectedField by remember { mutableStateOf(current) }
+    var selectedAscending by remember { mutableStateOf(ascending) }
+    AlertDialog(
         onDismissRequest = onDismiss,
         containerColor = SurfaceHigh,
-    ) {
+        title = { Text(stringResource(R.string.lib_sort)) },
+        confirmButton = { TextButton(onClick = { onPick(selectedField, selectedAscending) }) { Text(stringResource(R.string.lib_apply)) } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.lib_cancel)) } },
+        text = { Column {
         SortRow(
             label = stringResource(R.string.lib_sort_date),
-            selected = current == LibrarySort.Date,
-            ascending = ascending,
-            onClick = { onPick(LibrarySort.Date) },
+            selected = selectedField == LibrarySort.Date,
+            ascending = selectedAscending,
+            onClick = { selectedField = LibrarySort.Date },
         )
         SortRow(
             label = stringResource(R.string.lib_sort_name),
-            selected = current == LibrarySort.Name,
-            ascending = ascending,
-            onClick = { onPick(LibrarySort.Name) },
+            selected = selectedField == LibrarySort.Name,
+            ascending = selectedAscending,
+            onClick = { selectedField = LibrarySort.Name },
         )
         SortRow(
             label = stringResource(R.string.lib_sort_duration),
-            selected = current == LibrarySort.Duration,
-            ascending = ascending,
-            onClick = { onPick(LibrarySort.Duration) },
+            selected = selectedField == LibrarySort.Duration,
+            ascending = selectedAscending,
+            onClick = { selectedField = LibrarySort.Duration },
         )
         SortRow(
             label = stringResource(R.string.lib_sort_size),
-            selected = current == LibrarySort.Size,
-            ascending = ascending,
-            onClick = { onPick(LibrarySort.Size) },
+            selected = selectedField == LibrarySort.Size,
+            ascending = selectedAscending,
+            onClick = { selectedField = LibrarySort.Size },
         )
-    }
+        HorizontalDivider()
+        SortRow(stringResource(R.string.lib_sort_asc), selectedAscending, true) { selectedAscending = true }
+        SortRow(stringResource(R.string.lib_sort_desc), !selectedAscending, false) { selectedAscending = false }
+        } },
+    )
 }
 
 @Composable

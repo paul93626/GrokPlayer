@@ -242,6 +242,7 @@ class PlayerEngine(
 
         override fun onTracksChanged(tracks: Tracks) {
             if (released) return
+            autoSelectSubtitle(tracks)
             captureFormats()
             _state.update { it.copy(tracksGeneration = it.tracksGeneration + 1) }
         }
@@ -258,8 +259,8 @@ class PlayerEngine(
                         abA = null,
                         abB = null,
                         cues = emptyList(),
-                        videoWidth = 0,
-                        videoHeight = 0,
+                        // Keep the frame size: ExoPlayer only reports it again when it changes,
+                        // so zeroing here left the next same-size video without its quality badge.
                         videoMime = null,
                         audioMime = null,
                     )
@@ -325,9 +326,12 @@ class PlayerEngine(
         playbackJob = scope.launch {
             try {
                 val start = resumePositionMs(uri)
+                val sidecars = withContext(Dispatchers.IO) {
+                    keys.associateWith { findSidecarSubtitle(application, Uri.parse(it)) }
+                }
                 withContext(Dispatchers.Main.immediate) {
                     if (!requests.mayStart(request, ownsPlayback(), released)) return@withContext
-                    beginPlayback(items(), index, start)
+                    beginPlayback(items().map { withSidecar(it, sidecars[it.mediaId]) }, index, start)
                     loadedUris = keys
                     loadedIndex = index
                     pendingPreparation = null
@@ -492,6 +496,28 @@ class PlayerEngine(
         selector.parameters = selector.buildUponParameters()
             .setTrackTypeDisabled(group.type, false)
             .setOverrideForType(TrackSelectionOverride(group.mediaTrackGroup, trackIndex))
+            .build()
+    }
+
+    /**
+     * ExoPlayer only turns on subtitles flagged default/forced or matching a preferred
+     * language, so most MKV rips start silent-captioned. Pick one like other players do:
+     * the device language first, else the first playable track. Skipped once the user
+     * turned subtitles off or something is already showing.
+     */
+    private fun autoSelectSubtitle(tracks: Tracks) {
+        val selector = player.trackSelector as? DefaultTrackSelector ?: return
+        val params = selector.parameters
+        if (C.TRACK_TYPE_TEXT in params.disabledTrackTypes || tracks.isTypeSelected(C.TRACK_TYPE_TEXT)) return
+        val text = tracks.groups.filter { it.type == C.TRACK_TYPE_TEXT && it.isSupported }
+        if (text.isEmpty()) return
+        val language = java.util.Locale.getDefault().language
+        val candidates = text.flatMap { group -> (0 until group.length).filter(group::isTrackSupported).map { group to it } }
+        val (group, index) = candidates.firstOrNull { (g, i) -> g.getTrackFormat(i).language?.startsWith(language) == true }
+            ?: candidates.firstOrNull()
+            ?: return
+        selector.parameters = params.buildUpon()
+            .setOverrideForType(TrackSelectionOverride(group.mediaTrackGroup, index))
             .build()
     }
 
@@ -837,6 +863,16 @@ class PlayerEngine(
             .build()
     }
 
+    private fun withSidecar(item: MediaItem, subtitle: java.io.File?): MediaItem {
+        if (subtitle == null) return item
+        val uri = Uri.fromFile(subtitle)
+        val config = MediaItem.SubtitleConfiguration.Builder(uri)
+            .setMimeType(subtitleMime(uri))
+            .setSelectionFlags(C.SELECTION_FLAG_DEFAULT)
+            .build()
+        return item.buildUpon().setSubtitleConfigurations(listOf(config)).build()
+    }
+
     private fun subtitleMime(uri: Uri): String {
         val leaf = Uri.decode(uri.lastPathSegment ?: uri.toString()).substringBefore('?').lowercase()
         val ext = leaf.substringAfterLast('.', "")
@@ -887,7 +923,7 @@ class PlayerEngine(
             val bandCount = effect.numberOfBands.toInt()
             val presets = ArrayList<EqPreset>(presetCount)
             for (index in 0 until presetCount) {
-                presets.add(EqPreset(index, effect.getPresetName(index.toShort())))
+                presets.add(EqPreset(index, effect.getPresetName(index.toShort()).replace("\u0000", "")))
             }
             val bands = ArrayList<EqBand>(bandCount)
             for (index in 0 until bandCount) {

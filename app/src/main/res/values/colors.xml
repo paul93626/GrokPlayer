@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <!-- System bar / window background only; Compose colors live in ui/theme/Theme.kt. -->
-    <color name="bg">#FF05060A</color>
+    <color name="bg">#FF0B0C0C</color>
 </resources>

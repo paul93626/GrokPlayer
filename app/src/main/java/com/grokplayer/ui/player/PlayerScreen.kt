@@ -1,5 +1,6 @@
 package com.grokplayer.ui.player
 
+import com.grokplayer.ui.components.resolutionLabel
 import android.Manifest
 import android.app.Activity
 import android.content.Context
@@ -22,6 +23,7 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -79,7 +81,9 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
@@ -120,6 +124,11 @@ import com.grokplayer.ui.theme.TextMuted
 import com.grokplayer.ui.theme.TextPrimary
 import kotlin.math.abs
 import kotlin.math.roundToInt
+import com.grokplayer.domain.AspectMode
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.unit.Constraints
+import com.grokplayer.player.AspectLayout
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
@@ -142,12 +151,20 @@ internal enum class PlayerSheet {
     Equalizer,
     Sleep,
     Ab,
+    SubtitleStyle,
 }
 
 internal val Speeds = floatArrayOf(0.5f, 0.75f, 1f, 1.25f, 1.5f, 2f, 3f, 4f)
 
 /** Panels reached from the More grid; they show a back arrow to it. */
 internal val MoreChildren = setOf(PlayerSheet.Equalizer, PlayerSheet.Sleep, PlayerSheet.Ab)
+
+/** The panel a sub-panel returns to on back; null for top-level sheets. */
+internal fun parentSheet(sheet: PlayerSheet): PlayerSheet? = when (sheet) {
+    in MoreChildren -> PlayerSheet.More
+    PlayerSheet.SubtitleStyle -> PlayerSheet.Tracks
+    else -> null
+}
 
 internal fun orientationToast(context: Context, lock: OrientationLock): String = context.getString(
     when (lock) {
@@ -183,6 +200,7 @@ fun PlayerScreen(onBack: () -> Unit) {
     var touchExploration by remember { mutableStateOf(touchManager?.isTouchExplorationEnabled == true) }
     var controlsFocused by remember { mutableStateOf(false) }
     var dockFocused by remember { mutableStateOf(false) }
+    var dockHeightPx by remember { mutableIntStateOf(0) }
     DisposableEffect(touchManager) {
         val listener = AccessibilityManager.TouchExplorationStateChangeListener { touchExploration = it }
         touchManager?.addTouchExplorationStateChangeListener(listener)
@@ -397,7 +415,7 @@ fun PlayerScreen(onBack: () -> Unit) {
     BackHandler(enabled = guideVisible) { dismissGuide() }
 
     BackHandler(enabled = sheet != PlayerSheet.None) {
-        sheet = if (sheet in MoreChildren) PlayerSheet.More else PlayerSheet.None
+        sheet = parentSheet(sheet) ?: PlayerSheet.None
     }
 
     val shownPosition = if (scrubbing) scrubMs else state.positionMs
@@ -421,10 +439,13 @@ fun PlayerScreen(onBack: () -> Unit) {
         Box(modifier = Modifier.fillMaxSize()) {
             Box(
                 modifier = Modifier
-                    .fillMaxSize(),
+                    .fillMaxSize()
+                    .clipToBounds(),
             ) {
         AndroidView(
-            modifier = Modifier.fillMaxSize(),
+            // GL output letterboxes inside a full-screen surface; direct decoder output
+            // fills its surface, so the surface itself takes the aspect placement.
+            modifier = if (stats.gpu) Modifier.fillMaxSize() else Modifier.directPlacement(state.videoWidth, state.videoHeight, state.aspect),
             factory = { viewContext ->
                 SurfaceView(viewContext).apply {
                     holder.addCallback(object : SurfaceHolder.Callback {
@@ -450,8 +471,16 @@ fun PlayerScreen(onBack: () -> Unit) {
             },
             onRelease = { engine.attachDisplay(null) },
         )
+        // Lift cues above the bottom controls while they're visible so they never sit under the dock.
+        val density = LocalDensity.current
+        val subtitleLiftTarget = if (showControls && state.hasMedia) with(density) { dockHeightPx.toDp() } else 0.dp
+        val subtitleLift by animateDpAsState(
+            targetValue = subtitleLiftTarget,
+            animationSpec = tween(if (prefs.reducePlayerMotion) 0 else 180),
+            label = "subtitleLift",
+        )
         AndroidView(
-            modifier = Modifier.fillMaxSize(),
+            modifier = Modifier.fillMaxSize().padding(bottom = subtitleLift),
             factory = { viewContext ->
                 SubtitleView(viewContext).apply {
                     setUserDefaultStyle()
@@ -463,7 +492,14 @@ fun PlayerScreen(onBack: () -> Unit) {
             },
             update = { view ->
                 view.setCues(state.cues)
-                applySubtitleStyle(view, prefs.subtitleScale, prefs.subtitleBackground, prefs.subtitlePosition)
+                applySubtitleStyle(
+                    view,
+                    prefs.subtitleScale,
+                    prefs.subtitleTextColor,
+                    prefs.subtitleBackgroundColor,
+                    prefs.subtitleEdge,
+                    prefs.subtitlePosition,
+                )
             },
         )
 
@@ -620,7 +656,8 @@ fun PlayerScreen(onBack: () -> Unit) {
                     .padding(Space.s),
             )
         }
-        if (showControls && state.hasMedia && !prefs.showHud && !inPip && !locked) {
+        // Only when interpolation is downgraded (thermal, speed, HDR...); a matching pair is noise.
+        if (showControls && state.hasMedia && !prefs.showHud && !inPip && !locked && stats.mode != stats.effectiveMode) {
             Text(
                 text = stringResource(R.string.player_interp_summary, interpolationLabel(stats.mode), interpolationLabel(stats.effectiveMode)) +
                     (stats.fallbackReason?.let { " · ${fallbackLabel(it)}" } ?: ""),
@@ -650,9 +687,16 @@ fun PlayerScreen(onBack: () -> Unit) {
         ) {
             PlayerTopBar(
                 title = displayTitle(title),
+                quality = resolutionLabel(state.videoWidth, state.videoHeight)?.let { res ->
+                    if (stats.contentFps > 1f) "$res · ${stats.contentFps.roundToInt()}fps" else res
+                },
+                onQuality = { scope.launch { preferences.update { it.copy(showHud = !it.showHud) } } },
                 onBack = onBack,
-                onTracks = {
-                    sheet = PlayerSheet.Tracks
+                onRotate = {
+                    // Flip to the other orientation and hold it (MX/VLC rotate button).
+                    val next = if (landscape) OrientationLock.PORTRAIT else OrientationLock.LANDSCAPE
+                    orientationOverride = next
+                    Toast.makeText(context, orientationToast(context, next), Toast.LENGTH_SHORT).show()
                     interaction++
                 },
                 onMore = {
@@ -748,13 +792,19 @@ fun PlayerScreen(onBack: () -> Unit) {
                 visible = showControls && state.hasMedia,
                 enter = fadeIn(tween(if (prefs.reducePlayerMotion) 0 else 180)) + slideInVertically(tween(if (prefs.reducePlayerMotion) 0 else 200)) { it / 3 },
                 exit = fadeOut(tween(if (prefs.reducePlayerMotion) 0 else 160)) + slideOutVertically(tween(if (prefs.reducePlayerMotion) 0 else 180)) { it / 3 },
-                modifier = Modifier.align(Alignment.BottomCenter).onFocusChanged { dockFocused = it.hasFocus },
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .onFocusChanged { dockFocused = it.hasFocus }
+                    .onSizeChanged { dockHeightPx = it.height },
             ) {
+                val dockSeekSeconds = prefs.doubleTapSeekSec.coerceIn(5, 60)
+                val dockActivity = context.findActivity() as? com.grokplayer.MainActivity
                 PlaybackDock(
                     state = state,
                     shownPosition = shownPosition,
                     landscape = landscape,
                     interpolationMode = prefs.interpolationMode,
+                    seekSeconds = dockSeekSeconds,
                     actions = DockActions(
                         onToggle = {
                             if (state.ended) {
@@ -773,14 +823,15 @@ fun PlayerScreen(onBack: () -> Unit) {
                             engine.next()
                             interaction++
                         },
-                        onLock = { locked = true },
-                        onRotate = {
-                            // Flip to the other orientation and hold it (MX/VLC rotate button).
-                            val next = if (landscape) OrientationLock.PORTRAIT else OrientationLock.LANDSCAPE
-                            orientationOverride = next
-                            Toast.makeText(context, orientationToast(context, next), Toast.LENGTH_SHORT).show()
+                        onSeekBack = {
+                            engine.seekBy(-dockSeekSeconds * 1000L)
                             interaction++
                         },
+                        onSeekForward = {
+                            engine.seekBy(dockSeekSeconds * 1000L)
+                            interaction++
+                        },
+                        onLock = { locked = true },
                         onScrub = { fraction ->
                             val duration = state.durationMs
                             if (duration > 0L) {
@@ -800,9 +851,18 @@ fun PlayerScreen(onBack: () -> Unit) {
                             scrubbing = false
                             interaction++
                         },
+                        onTracks = {
+                            sheet = PlayerSheet.Tracks
+                            interaction++
+                        },
                         onInterpolation = {
                             sheet = PlayerSheet.Interpolation
                             interaction++
+                        },
+                        onPip = if (dockActivity?.canEnterPip == true) {
+                            { dockActivity.enterPipNow() }
+                        } else {
+                            null
                         },
                         onSpeed = {
                             sheet = PlayerSheet.Speed
@@ -881,12 +941,11 @@ fun PlayerScreen(onBack: () -> Unit) {
                     sheet = PlayerSheet.None
                 },
                 onDismiss = { sheet = PlayerSheet.None },
-                // Sub-panels opened from the More grid get a back arrow to the grid.
-                onBackToMore = if (shown in MoreChildren) {
-                    { sheet = PlayerSheet.More }
-                } else {
-                    null
-                },
+                // Sub-panels get a back arrow to the panel they were opened from.
+                onBack = parentSheet(shown)?.let { parent -> { sheet = parent } },
+                onOpenSubtitleStyle = { sheet = PlayerSheet.SubtitleStyle },
+                prefs = prefs,
+                onUpdatePrefs = { change -> scope.launch { preferences.update(change) } },
                 onPickSubtitle = {
                     subtitleLauncher.launch(
                         arrayOf("text/*", "application/x-subrip", "application/octet-stream"),
@@ -1113,27 +1172,35 @@ internal fun startPlaybackService(context: Context): Boolean = try {
 internal val SubtitleBottomFractions = floatArrayOf(0.05f, 0.12f, 0.2f)
 
 /**
- * Size scales on top of the user's system caption scale; the box style swaps the
- * system caption look for white text on a translucent black box.
+ * Size scales on top of the user's system caption scale. Text color, background box and
+ * edge style come from the user's prefs and replace the system caption look.
  */
-internal fun applySubtitleStyle(view: SubtitleView, scale: Float, box: Boolean, position: Int) {
+internal fun applySubtitleStyle(
+    view: SubtitleView,
+    scale: Float,
+    textColor: Int,
+    backgroundColor: Int,
+    edge: Int,
+    position: Int,
+) {
     val captioning = view.context.getSystemService(android.view.accessibility.CaptioningManager::class.java)
     val systemScale = if (captioning?.isEnabled == true) captioning.fontScale else 1f
     view.setFractionalTextSize(SubtitleView.DEFAULT_TEXT_SIZE_FRACTION * systemScale * scale.coerceIn(0.5f, 2.5f))
-    if (box) {
-        view.setStyle(
-            CaptionStyleCompat(
-                android.graphics.Color.WHITE,
-                0xB3000000.toInt(),
-                android.graphics.Color.TRANSPARENT,
-                CaptionStyleCompat.EDGE_TYPE_NONE,
-                android.graphics.Color.BLACK,
-                null,
-            ),
-        )
-    } else {
-        view.setUserDefaultStyle()
+    val edgeType = when (edge) {
+        1 -> CaptionStyleCompat.EDGE_TYPE_OUTLINE
+        2 -> CaptionStyleCompat.EDGE_TYPE_DROP_SHADOW
+        else -> CaptionStyleCompat.EDGE_TYPE_NONE
     }
+    view.setStyle(
+        CaptionStyleCompat(
+            textColor,
+            backgroundColor,
+            android.graphics.Color.TRANSPARENT,
+            edgeType,
+            android.graphics.Color.BLACK,
+            null,
+        ),
+    )
     view.setBottomPaddingFraction(SubtitleBottomFractions[position.coerceIn(0, 2)])
 }
 
@@ -1174,3 +1241,15 @@ internal fun formatSpeed(speed: Float): String {
     }
 }
 
+/** Lays the surface out as the whole (possibly cropped) frame for [AspectLayout] placement. */
+private fun Modifier.directPlacement(videoW: Int, videoH: Int, aspect: AspectMode) = layout { measurable, constraints ->
+    val viewW = constraints.maxWidth
+    val viewH = constraints.maxHeight
+    val p = AspectLayout.place(viewW, viewH, videoW, videoH, aspect)
+    val fullW = (p.viewportW / (p.cropU1 - p.cropU0)).roundToInt().coerceAtLeast(1)
+    val fullH = (p.viewportH / (p.cropV1 - p.cropV0)).roundToInt().coerceAtLeast(1)
+    val placeable = measurable.measure(Constraints.fixed(fullW, fullH))
+    layout(viewW, viewH) {
+        placeable.place(p.viewportX - (p.cropU0 * fullW).roundToInt(), p.viewportY - (p.cropV0 * fullH).roundToInt())
+    }
+}

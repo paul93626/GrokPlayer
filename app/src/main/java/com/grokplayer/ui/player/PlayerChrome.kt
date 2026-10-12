@@ -1,5 +1,7 @@
 package com.grokplayer.ui.player
 
+import com.grokplayer.ui.theme.GrokShapes
+import androidx.compose.foundation.border
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -15,6 +17,7 @@ import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
@@ -27,6 +30,15 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.AspectRatio
+import androidx.compose.material.icons.filled.FastForward
+import androidx.compose.material.icons.filled.FastRewind
+import androidx.compose.material.icons.filled.Forward10
+import androidx.compose.material.icons.filled.Forward30
+import androidx.compose.material.icons.filled.Forward5
+import androidx.compose.material.icons.filled.PictureInPictureAlt
+import androidx.compose.material.icons.filled.Replay10
+import androidx.compose.material.icons.filled.Replay30
+import androidx.compose.material.icons.filled.Replay5
 import androidx.compose.material.icons.filled.ClosedCaption
 import androidx.compose.material.icons.filled.LockOpen
 import androidx.compose.material.icons.filled.MoreVert
@@ -61,6 +73,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.Role
@@ -80,17 +93,18 @@ import com.grokplayer.domain.InterpolationMode
 import com.grokplayer.player.PlayerUiState
 import com.grokplayer.ui.theme.Accent
 import com.grokplayer.ui.theme.AccentSoft
-import com.grokplayer.ui.theme.AccentTint
 import com.grokplayer.ui.theme.OnVideo
 import com.grokplayer.ui.theme.Space
 import kotlin.math.abs
 
-/** Top bar over the video: back · title · audio & subtitles · more. White on a black fade. */
+/** Top bar over the video: back · title · quality · rotate · more. White on a black fade. */
 @Composable
 internal fun PlayerTopBar(
     title: String,
+    quality: String?,
+    onQuality: () -> Unit,
     onBack: () -> Unit,
-    onTracks: () -> Unit,
+    onRotate: () -> Unit,
     onMore: () -> Unit,
 ) {
     Box(
@@ -104,39 +118,57 @@ internal fun PlayerTopBar(
             ChromeIcon(Icons.AutoMirrored.Filled.ArrowBack, stringResource(R.string.player_back), onBack)
             Text(
                 text = title,
-                color = OnVideo.content,
-                style = MaterialTheme.typography.titleMedium,
+                color = OnVideo.contentMuted,
+                style = MaterialTheme.typography.bodyMedium,
+                textAlign = TextAlign.Center,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier
                     .weight(1f)
                     .padding(horizontal = Space.xs),
             )
-            ChromeIcon(Icons.Filled.ClosedCaption, stringResource(R.string.player_tracks), onTracks)
+            if (quality != null) {
+                // Source quality at a glance; tap for the playback info panel.
+                Text(
+                    text = quality,
+                    color = OnVideo.content,
+                    style = MaterialTheme.typography.labelMedium,
+                    maxLines = 1,
+                    modifier = Modifier
+                        .clip(GrokShapes.chip)
+                        .border(1.dp, OnVideo.contentMuted, GrokShapes.chip)
+                        .clickable(onClickLabel = stringResource(R.string.player_quality_info), onClick = onQuality)
+                        .padding(horizontal = Space.s, vertical = Space.xs),
+                )
+            }
+            ChromeIcon(Icons.Filled.ScreenRotation, stringResource(R.string.player_rotate), onRotate)
             ChromeIcon(Icons.Filled.MoreVert, stringResource(R.string.player_more), onMore)
         }
     }
 }
 
-/** Callbacks from the dock, grouped so the two layouts share one signature. */
+/** Callbacks from the dock. [onPip] is null when the device can't enter picture-in-picture. */
 internal class DockActions(
     val onToggle: () -> Unit,
     val onPrev: () -> Unit,
     val onNext: () -> Unit,
+    val onSeekBack: () -> Unit,
+    val onSeekForward: () -> Unit,
     val onLock: () -> Unit,
-    val onRotate: () -> Unit,
     val onScrub: (Float) -> Unit,
     val onScrubFinished: () -> Unit,
     val onScrubCancel: () -> Unit,
+    val onTracks: () -> Unit,
     val onInterpolation: () -> Unit,
+    val onPip: (() -> Unit)?,
     val onSpeed: () -> Unit,
     val onAspect: () -> Unit,
 )
 
 /**
- * Bottom controls (design-review option A).
- * Landscape: full-width timeline, then [lock · rotate] | [prev · play · next] | [state pills].
- * Portrait: state pills, timeline, then lock · prev · play · next · rotate.
+ * Bottom controls: right-aligned action icons, full-width timeline with times under it,
+ * then a pill of [lock] | [−N · prev · play · next · +N] | [aspect]. Portrait drops the
+ * ±N buttons (double-tap covers them) so the pill fits a phone's width.
  */
 @Composable
 internal fun PlaybackDock(
@@ -144,6 +176,7 @@ internal fun PlaybackDock(
     shownPosition: Long,
     landscape: Boolean,
     interpolationMode: InterpolationMode,
+    seekSeconds: Int,
     actions: DockActions,
 ) {
     Column(
@@ -159,140 +192,134 @@ internal fun PlaybackDock(
                 top = if (landscape) Space.xl else Space.xxl,
                 bottom = if (landscape) Space.xs else Space.l,
             ),
-    ) {
-        if (landscape) {
-            TimelineRow(state, shownPosition, actions)
-            Box(modifier = Modifier.fillMaxWidth().height(56.dp)) {
-                Row(modifier = Modifier.align(Alignment.CenterStart), verticalAlignment = Alignment.CenterVertically) {
-                    ChromeIcon(Icons.Filled.LockOpen, stringResource(R.string.player_lock), actions.onLock)
-                    ChromeIcon(Icons.Filled.ScreenRotation, stringResource(R.string.player_rotate), actions.onRotate)
-                }
-                Row(modifier = Modifier.align(Alignment.Center), verticalAlignment = Alignment.CenterVertically) {
-                    ChromeIcon(Icons.Filled.SkipPrevious, stringResource(R.string.player_previous), actions.onPrev, iconSize = 32.dp)
-                    PlayPauseButton(state, actions.onToggle, size = 56.dp, modifier = Modifier.padding(horizontal = Space.m))
-                    ChromeIcon(Icons.Filled.SkipNext, stringResource(R.string.player_next), actions.onNext, iconSize = 32.dp)
-                }
-                Row(
-                    modifier = Modifier.align(Alignment.CenterEnd),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(Space.s),
-                ) {
-                    StatePills(interpolationMode, state.speed, state.aspect, actions)
-                }
-            }
-        } else {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState()),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(Space.s),
-            ) {
-                StatePills(interpolationMode, state.speed, state.aspect, actions)
-            }
-            TimelineRow(state, shownPosition, actions)
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
-            ) {
-                ChromeIcon(Icons.Filled.LockOpen, stringResource(R.string.player_lock), actions.onLock)
-                ChromeIcon(Icons.Filled.SkipPrevious, stringResource(R.string.player_previous), actions.onPrev, iconSize = 32.dp)
-                PlayPauseButton(state, actions.onToggle, size = 64.dp)
-                ChromeIcon(Icons.Filled.SkipNext, stringResource(R.string.player_next), actions.onNext, iconSize = 32.dp)
-                ChromeIcon(Icons.Filled.ScreenRotation, stringResource(R.string.player_rotate), actions.onRotate)
-            }
-        }
-    }
-}
-
-/** "Interpolation off" · "1.5×" · "Fit" — accent tint only when not at the default. */
-@Composable
-private fun StatePills(
-    interpolationMode: InterpolationMode,
-    speed: Float,
-    aspect: AspectMode,
-    actions: DockActions,
-) {
-    StatePill(
-        icon = Icons.Filled.SlowMotionVideo,
-        label = stringResource(
-            if (interpolationMode == InterpolationMode.OFF) R.string.player_interp_chip_off else interpolationLabelId(interpolationMode),
-        ),
-        description = stringResource(R.string.player_interpolation),
-        highlighted = interpolationMode != InterpolationMode.OFF,
-        onClick = actions.onInterpolation,
-    )
-    StatePill(
-        icon = Icons.Filled.Speed,
-        label = stringResource(R.string.player_speed_times, formatSpeed(speed)),
-        description = stringResource(R.string.player_speed),
-        highlighted = abs(speed - 1f) > 0.01f,
-        onClick = actions.onSpeed,
-    )
-    StatePill(
-        icon = Icons.Filled.AspectRatio,
-        label = stringResource(aspectLabelId(aspect)),
-        description = stringResource(R.string.player_aspect),
-        highlighted = aspect != AspectMode.FIT,
-        onClick = actions.onAspect,
-    )
-}
-
-@Composable
-private fun StatePill(
-    icon: ImageVector,
-    label: String,
-    description: String,
-    highlighted: Boolean,
-    onClick: () -> Unit,
-) {
-    val tint = if (highlighted) AccentSoft else OnVideo.content
-    Box(
-        modifier = Modifier
-            .heightIn(min = 48.dp)
-            .clickable(role = Role.Button, onClickLabel = description, onClick = onClick)
-            .semantics(mergeDescendants = true) { contentDescription = "$description: $label" },
-        contentAlignment = Alignment.Center,
+        horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Row(
             modifier = Modifier
-                .height(32.dp)
-                .clip(RoundedCornerShape(16.dp))
-                .background(if (highlighted) AccentTint else OnVideo.subtle)
-                .padding(start = Space.s, end = Space.m),
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState()),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(Space.xs),
+            horizontalArrangement = Arrangement.End,
         ) {
-            Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(18.dp))
-            Text(text = label, color = tint, style = MaterialTheme.typography.labelLarge, maxLines = 1)
+            ActionIcon(Icons.Filled.ClosedCaption, stringResource(R.string.player_tracks), null, false, actions.onTracks)
+            ActionIcon(
+                icon = Icons.Filled.SlowMotionVideo,
+                description = stringResource(R.string.player_interpolation),
+                value = stringResource(
+                    if (interpolationMode == InterpolationMode.OFF) R.string.player_interp_chip_off else interpolationLabelId(interpolationMode),
+                ),
+                highlighted = interpolationMode != InterpolationMode.OFF,
+                onClick = actions.onInterpolation,
+            )
+            actions.onPip?.let { ActionIcon(Icons.Filled.PictureInPictureAlt, stringResource(R.string.player_pip), null, false, it) }
+            ActionIcon(
+                icon = Icons.Filled.Speed,
+                description = stringResource(R.string.player_speed),
+                value = stringResource(R.string.player_speed_times, formatSpeed(state.speed)),
+                highlighted = abs(state.speed - 1f) > 0.01f,
+                onClick = actions.onSpeed,
+            )
+        }
+        TimelineRow(state, shownPosition, actions)
+        Row(
+            modifier = Modifier
+                .clip(RoundedCornerShape(20.dp))
+                .background(OnVideo.pill)
+                .padding(horizontal = Space.xs),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            ChromeIcon(Icons.Filled.LockOpen, stringResource(R.string.player_lock), actions.onLock)
+            PillDivider()
+            if (landscape) {
+                ChromeIcon(
+                    rewindIcon(seekSeconds),
+                    pluralStringResource(R.plurals.player_a11y_rewind, seekSeconds, seekSeconds),
+                    actions.onSeekBack,
+                )
+            }
+            ChromeIcon(Icons.Filled.SkipPrevious, stringResource(R.string.player_previous), actions.onPrev)
+            PlayPauseButton(state, actions.onToggle, size = 56.dp, modifier = Modifier.padding(horizontal = Space.s))
+            ChromeIcon(Icons.Filled.SkipNext, stringResource(R.string.player_next), actions.onNext)
+            if (landscape) {
+                ChromeIcon(
+                    forwardIcon(seekSeconds),
+                    pluralStringResource(R.plurals.player_a11y_forward, seekSeconds, seekSeconds),
+                    actions.onSeekForward,
+                )
+            }
+            PillDivider()
+            ChromeIcon(
+                icon = Icons.Filled.AspectRatio,
+                description = stringResource(R.string.player_aspect) + ": " + stringResource(aspectLabelId(state.aspect)),
+                onClick = actions.onAspect,
+                tint = if (state.aspect != AspectMode.FIT) AccentSoft else OnVideo.content,
+            )
         }
     }
 }
 
-/** Elapsed · timeline · length (tap the length to show the remaining time instead). */
+private fun rewindIcon(seconds: Int): ImageVector = when (seconds) {
+    5 -> Icons.Filled.Replay5
+    10 -> Icons.Filled.Replay10
+    30 -> Icons.Filled.Replay30
+    else -> Icons.Filled.FastRewind
+}
+
+private fun forwardIcon(seconds: Int): ImageVector = when (seconds) {
+    5 -> Icons.Filled.Forward5
+    10 -> Icons.Filled.Forward10
+    30 -> Icons.Filled.Forward30
+    else -> Icons.Filled.FastForward
+}
+
+@Composable
+private fun PillDivider() {
+    Box(
+        modifier = Modifier
+            .padding(horizontal = Space.xs)
+            .size(width = 1.dp, height = 28.dp)
+            .background(OnVideo.subtle),
+    )
+}
+
+/** Icon-only action; accent tint and a "label: value" description when not at the default. */
+@Composable
+private fun ActionIcon(
+    icon: ImageVector,
+    description: String,
+    value: String?,
+    highlighted: Boolean,
+    onClick: () -> Unit,
+) {
+    ChromeIcon(
+        icon = icon,
+        description = if (value != null) "$description: $value" else description,
+        onClick = onClick,
+        tint = if (highlighted) AccentSoft else OnVideo.content,
+    )
+}
+
+/** Full-width timeline; elapsed under its start, length under its end (tap for remaining). */
 @Composable
 private fun TimelineRow(state: PlayerUiState, shownPosition: Long, actions: DockActions) {
     var showRemaining by rememberSaveable { mutableStateOf(false) }
     val duration = state.durationMs.coerceAtLeast(0L)
     val timeStyle = MaterialTheme.typography.labelMedium.tabular()
-    Row(verticalAlignment = Alignment.CenterVertically) {
+    VideoTimeline(
+        positionMs = shownPosition,
+        durationMs = duration,
+        bufferedMs = state.bufferedMs,
+        onScrub = actions.onScrub,
+        onScrubFinished = actions.onScrubFinished,
+        onScrubCancel = actions.onScrubCancel,
+        modifier = Modifier.fillMaxWidth(),
+    )
+    Row(modifier = Modifier.fillMaxWidth().offset(y = (-10).dp), verticalAlignment = Alignment.CenterVertically) {
         Text(
             text = formatTime(shownPosition),
-            color = OnVideo.content,
+            color = OnVideo.contentMuted,
             style = timeStyle,
-            modifier = Modifier.widthIn(min = 40.dp),
-        )
-        VideoTimeline(
-            positionMs = shownPosition,
-            durationMs = duration,
-            bufferedMs = state.bufferedMs,
-            onScrub = actions.onScrub,
-            onScrubFinished = actions.onScrubFinished,
-            onScrubCancel = actions.onScrubCancel,
-            modifier = Modifier
-                .weight(1f)
-                .padding(horizontal = Space.s),
+            modifier = Modifier.weight(1f),
         )
         val endText = when {
             duration <= 0L -> "--:--"
@@ -302,7 +329,7 @@ private fun TimelineRow(state: PlayerUiState, shownPosition: Long, actions: Dock
         Box(
             modifier = Modifier
                 .widthIn(min = 48.dp)
-                .heightIn(min = 48.dp)
+                .heightIn(min = 32.dp)
                 .clickable(
                     enabled = duration > 0L,
                     role = Role.Button,
@@ -310,7 +337,7 @@ private fun TimelineRow(state: PlayerUiState, shownPosition: Long, actions: Dock
                 ) { showRemaining = !showRemaining },
             contentAlignment = Alignment.CenterEnd,
         ) {
-            Text(text = endText, color = OnVideo.content, style = timeStyle, textAlign = TextAlign.End)
+            Text(text = endText, color = OnVideo.contentMuted, style = timeStyle, textAlign = TextAlign.End)
         }
     }
 }
@@ -412,9 +439,15 @@ internal fun VideoTimeline(
 }
 
 @Composable
-internal fun ChromeIcon(icon: ImageVector, description: String, onClick: () -> Unit, iconSize: Dp = 24.dp) {
+internal fun ChromeIcon(
+    icon: ImageVector,
+    description: String,
+    onClick: () -> Unit,
+    iconSize: Dp = 24.dp,
+    tint: Color = OnVideo.content,
+) {
     IconButton(onClick = onClick) {
-        Icon(icon, contentDescription = description, tint = OnVideo.content, modifier = Modifier.size(iconSize))
+        Icon(icon, contentDescription = description, tint = tint, modifier = Modifier.size(iconSize))
     }
 }
 
@@ -434,7 +467,6 @@ internal fun PlayPauseButton(
         modifier = modifier
             .size(size)
             .clip(CircleShape)
-            .background(OnVideo.playButton)
             .clickable(role = Role.Button, onClick = onToggle)
             .semantics { contentDescription = description },
         contentAlignment = Alignment.Center,

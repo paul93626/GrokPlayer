@@ -121,6 +121,7 @@ class MediaStoreVideoRepository(
                 add(MediaStore.Video.Media.BUCKET_ID)
                 add(MediaStore.Video.Media.BUCKET_DISPLAY_NAME)
                 add(MediaStore.Video.Media.RELATIVE_PATH)
+                add(MediaStore.Video.Media.VOLUME_NAME)
             } else {
                 @Suppress("DEPRECATION")
                 add(MediaStore.Video.Media.DATA)
@@ -165,6 +166,7 @@ class MediaStoreVideoRepository(
             @Suppress("DEPRECATION")
             dataIndex = cursor.getColumnIndex(MediaStore.Video.Media.DATA)
         }
+        val volumeIndex = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) cursor.getColumnIndex(MediaStore.Video.Media.VOLUME_NAME) else -1
         val videos = ArrayList<VideoItem>()
         while (cursor.moveToNext()) {
             val id = cursor.longOr(idIndex)
@@ -187,6 +189,7 @@ class MediaStoreVideoRepository(
                 bucketDisplayName = bucket.name,
                 mimeType = cursor.stringOr(mimeIndex).ifBlank { "video/*" },
                 relativePath = relative,
+                storageVolume = cursor.stringOr(volumeIndex).ifBlank { "external_primary" },
             )
         }
         return videos

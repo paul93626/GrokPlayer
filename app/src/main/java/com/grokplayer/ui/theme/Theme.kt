@@ -13,18 +13,19 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 
-val Ink = Color(0xFF05060A)
-val SurfaceInk = Color(0xFF14161F)
-val SurfaceHigh = Color(0xFF1E2230)
-val TextPrimary = Color(0xFFF4F6FB)
-val TextMuted = Color(0xFF9AA3B5)
-val Danger = Color(0xFFFF5D73)
-val Good = Color(0xFF3DDC97)
+// Code-editor dark: neutral blacks, soft white text, one calm green accent (no neon).
+val Ink = Color(0xFF0B0C0C)
+val SurfaceInk = Color(0xFF161817)
+val SurfaceHigh = Color(0xFF222523)
+val TextPrimary = Color(0xFFE6E8E6)
+val TextMuted = Color(0xFF959B97)
+val Danger = Color(0xFFE06C75)
+val Good = Color(0xFF6DBE8C)
 
-private val BrandAccent = Color(0xFF7C6CFF)
-private val BrandOnAccent = Color(0xFF140F2E)
-private val BrandAccentWarm = Color(0xFFFFB45A)
-private val BrandOnAccentWarm = Color(0xFF2A1C08)
+private val BrandAccent = Color(0xFF4FA477)
+private val BrandOnAccent = Color(0xFF07140D)
+private val BrandAccentWarm = Color(0xFFD2A85E)
+private val BrandOnAccentWarm = Color(0xFF231A08)
 
 /**
  * Accent colors are snapshot state so the Material You option recolors every

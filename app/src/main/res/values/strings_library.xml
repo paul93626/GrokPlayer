@@ -1,5 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <string name="lib_storage_root">Device videos</string>
+    <string name="lib_apply">Apply</string>
+    <plurals name="lib_subfolder_count">
+        <item quantity="one">%d folder</item>
+        <item quantity="other">%d folders</item>
+    </plurals>
     <string name="lib_brand">Grok Player</string>
     <string name="lib_search">Search</string>
     <string name="lib_search_hint">Search videos</string>
@@ -58,4 +64,23 @@
         <item quantity="one">%d folder</item>
         <item quantity="other">%d folders</item>
     </plurals>
+    <string name="lib_storage_primary">Internal storage</string>
+    <string name="lib_storage_external">External storage</string>
+    <string name="lib_delete">Delete</string>
+    <string name="lib_action_failed">Could not complete the action</string>
+    <string name="lib_selected_count">%1$d selected · %2$s</string>
+    <string name="lib_clear_selection">Clear selection</string>
+    <string name="lib_share">Share</string>
+    <string name="lib_rename">Rename</string>
+    <string name="lib_rename_hint">File name</string>
+    <string name="lib_info">Info</string>
+    <string name="lib_close">Close</string>
+    <string name="lib_delete_many_title">Delete %1$d videos?</string>
+    <string name="lib_delete_body">Frees %1$s. Deleted files cannot be restored.</string>
+    <string name="lib_info_path">Location</string>
+    <string name="lib_info_resolution">Resolution</string>
+    <string name="lib_info_duration">Length</string>
+    <string name="lib_info_size">Size</string>
+    <string name="lib_info_date">Added</string>
+    <string name="lib_info_type">Type</string>
 </resources>

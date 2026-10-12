@@ -389,6 +389,10 @@ internal fun Hud(
             .padding(horizontal = Space.m, vertical = Space.s),
     ) {
         HudLine(stringResource(R.string.player_hud_resolution), resolution)
+        HudLine(
+            stringResource(R.string.player_hud_path),
+            stringResource(if (stats.gpu) R.string.player_hud_path_gpu else R.string.player_hud_path_direct),
+        )
         HudLine(stringResource(R.string.player_hud_video), state.videoMime ?: none)
         HudLine(stringResource(R.string.player_hud_audio), state.audioMime ?: none)
         HudLine(stringResource(R.string.player_hud_speed), stringResource(R.string.player_speed_times, formatSpeed(state.speed)))

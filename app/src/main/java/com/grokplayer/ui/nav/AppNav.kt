@@ -7,6 +7,7 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 import com.grokplayer.ui.LocalQueue
 import com.grokplayer.ui.library.LibraryScreen
+import com.grokplayer.ui.library.rememberVideoImageLoader
 import com.grokplayer.ui.player.PlayerScreen
 import com.grokplayer.ui.settings.SettingsScreen
 
@@ -14,9 +15,11 @@ import com.grokplayer.ui.settings.SettingsScreen
 fun AppNav() {
     val nav = rememberNavController()
     val queue = LocalQueue.current
+    val libraryImages = rememberVideoImageLoader()
     NavHost(navController = nav, startDestination = "library") {
         composable("library") {
             LibraryScreen(
+                imageLoader = libraryImages,
                 onPlay = { items, index ->
                     queue.items = items
                     queue.startIndex = index

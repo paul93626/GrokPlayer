@@ -34,3 +34,30 @@ internal fun List<VideoItem>.arranged(field: LibrarySort, ascending: Boolean): L
 
 /** Name default is A–Z. Date, duration, and size start with the largest / newest. */
 internal fun initialAscending(field: LibrarySort): Boolean = field == LibrarySort.Name
+
+/** Folder dates use the newest video; duration and size include all contained videos. */
+internal data class FolderSortInfo(
+    val id: String,
+    val name: String,
+    val newestAdded: Long = 0,
+    val durationMs: Long = 0,
+    val sizeBytes: Long = 0,
+) {
+    fun including(date: Long, duration: Long, size: Long) = copy(
+        newestAdded = maxOf(newestAdded, date),
+        durationMs = durationMs + duration.coerceAtLeast(0),
+        sizeBytes = sizeBytes + size.coerceAtLeast(0),
+    )
+}
+
+internal fun folderComparator(field: LibrarySort, ascending: Boolean): Comparator<FolderSortInfo> {
+    val primary = when (field) {
+        LibrarySort.Name -> compareBy(String.CASE_INSENSITIVE_ORDER) { folder: FolderSortInfo -> folder.name }
+        LibrarySort.Date -> compareBy<FolderSortInfo> { it.newestAdded }
+        LibrarySort.Duration -> compareBy<FolderSortInfo> { it.durationMs }
+        LibrarySort.Size -> compareBy<FolderSortInfo> { it.sizeBytes }
+    }
+    return (if (ascending) primary else primary.reversed())
+        .thenBy(String.CASE_INSENSITIVE_ORDER) { it.name }
+        .thenBy { it.id }
+}

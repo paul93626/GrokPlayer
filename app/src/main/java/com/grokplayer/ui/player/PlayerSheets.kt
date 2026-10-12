@@ -35,6 +35,7 @@ import androidx.compose.material.icons.filled.Bedtime
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.FileOpen
+import androidx.compose.material.icons.filled.FormatColorText
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.PictureInPictureAlt
 import androidx.compose.material.icons.filled.Remove
@@ -71,9 +72,15 @@ import com.grokplayer.R
 import com.grokplayer.domain.AspectMode
 import com.grokplayer.domain.InterpolationMode
 import com.grokplayer.domain.OrientationLock
+import com.grokplayer.domain.UserPrefs
 import com.grokplayer.player.EqBand
 import com.grokplayer.player.PlayerEngine
 import com.grokplayer.player.PlayerTrack
+import com.grokplayer.ui.SubtitleBackgrounds
+import com.grokplayer.ui.SubtitleEdges
+import com.grokplayer.ui.SubtitlePositions
+import com.grokplayer.ui.SubtitleScales
+import com.grokplayer.ui.SubtitleTextColors
 import com.grokplayer.ui.components.GrokChoiceChip
 import com.grokplayer.ui.theme.Accent
 import com.grokplayer.ui.theme.AccentSoft
@@ -126,8 +133,11 @@ internal fun Sheet(
     modifier: Modifier,
     onPickInterpolation: (InterpolationMode) -> Unit,
     onDismiss: () -> Unit,
-    onBackToMore: (() -> Unit)?,
+    onBack: (() -> Unit)?,
     onPickSubtitle: () -> Unit,
+    onOpenSubtitleStyle: () -> Unit,
+    prefs: UserPrefs,
+    onUpdatePrefs: ((UserPrefs) -> UserPrefs) -> Unit,
 ) {
     Box(modifier = Modifier.fillMaxSize()) {
         Box(
@@ -171,8 +181,8 @@ internal fun Sheet(
                 .padding(start = Space.xl, end = Space.s, top = Space.s, bottom = Space.l),
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                if (onBackToMore != null) {
-                    IconButton(onClick = onBackToMore, modifier = Modifier.padding(end = Space.xs)) {
+                if (onBack != null) {
+                    IconButton(onClick = onBack, modifier = Modifier.padding(end = Space.xs)) {
                         Icon(
                             Icons.AutoMirrored.Filled.ArrowBack,
                             contentDescription = stringResource(R.string.player_back),
@@ -202,10 +212,11 @@ internal fun Sheet(
                     }
                     PlayerSheet.Aspect -> AspectSheet(state.aspect) { mode -> engine.setAspect(mode) }
                     PlayerSheet.Interpolation -> InterpolationSheet(interpolationMode, onPickInterpolation)
-                    PlayerSheet.Tracks -> TracksSheet(engine, state.tracksGeneration, onPickSubtitle)
+                    PlayerSheet.Tracks -> TracksSheet(engine, state.tracksGeneration, onPickSubtitle, onOpenSubtitleStyle)
                     PlayerSheet.Equalizer -> EqualizerSheet(equalizer, engine)
                     PlayerSheet.Sleep -> SleepSheet(state.sleepMinutes) { engine.setSleepMinutes(it) }
                     PlayerSheet.Ab -> AbSheet(state, engine)
+                    PlayerSheet.SubtitleStyle -> SubtitleStyleSheet(prefs, onUpdatePrefs)
                     PlayerSheet.More -> MoreSheet(more, moreActions)
                     PlayerSheet.None -> Unit
                 }
@@ -312,7 +323,12 @@ internal fun InterpolationSheet(current: InterpolationMode, onPick: (Interpolati
 }
 
 @Composable
-internal fun TracksSheet(engine: PlayerEngine, generation: Int, onPickSubtitle: () -> Unit) {
+internal fun TracksSheet(
+    engine: PlayerEngine,
+    generation: Int,
+    onPickSubtitle: () -> Unit,
+    onOpenSubtitleStyle: () -> Unit,
+) {
     val audio = remember(generation, engine) { engine.tracks(C.TRACK_TYPE_AUDIO) }
     val text = remember(generation, engine) { engine.tracks(C.TRACK_TYPE_TEXT) }
     SectionLabel(stringResource(R.string.player_audio))
@@ -349,6 +365,53 @@ internal fun TracksSheet(engine: PlayerEngine, generation: Int, onPickSubtitle: 
         leading = Icons.Filled.FileOpen,
         onClick = onPickSubtitle,
     )
+    SelectRow(
+        text = stringResource(R.string.player_subtitle_style),
+        selected = false,
+        leading = Icons.Filled.FormatColorText,
+        onClick = onOpenSubtitleStyle,
+    )
+}
+
+@Composable
+internal fun SubtitleStyleSheet(prefs: UserPrefs, onUpdate: ((UserPrefs) -> UserPrefs) -> Unit) {
+    SectionLabel(stringResource(R.string.settings_subtitle_size))
+    SubtitleChoices(
+        options = SubtitleScales.map { scale ->
+            scale to stringResource(R.string.settings_percent_value, (scale * 100).roundToInt())
+        },
+        selected = SubtitleScales.minByOrNull { abs(it - prefs.subtitleScale) } ?: 1f,
+    ) { scale -> onUpdate { it.copy(subtitleScale = scale) } }
+    SectionLabel(stringResource(R.string.settings_subtitle_position))
+    SubtitleChoices(
+        options = SubtitlePositions.map { (position, label) -> position to stringResource(label) },
+        selected = prefs.subtitlePosition.coerceIn(0, 2),
+    ) { position -> onUpdate { it.copy(subtitlePosition = position) } }
+    SectionLabel(stringResource(R.string.settings_subtitle_text_color))
+    SubtitleChoices(
+        options = SubtitleTextColors.map { (color, label) -> color to stringResource(label) },
+        selected = prefs.subtitleTextColor,
+    ) { color -> onUpdate { it.copy(subtitleTextColor = color) } }
+    SectionLabel(stringResource(R.string.settings_subtitle_background))
+    SubtitleChoices(
+        options = SubtitleBackgrounds.map { (color, label) -> color to stringResource(label) },
+        selected = prefs.subtitleBackgroundColor,
+    ) { color -> onUpdate { it.copy(subtitleBackgroundColor = color) } }
+    SectionLabel(stringResource(R.string.settings_subtitle_edge))
+    SubtitleChoices(
+        options = SubtitleEdges.map { (edge, label) -> edge to stringResource(label) },
+        selected = prefs.subtitleEdge,
+    ) { edge -> onUpdate { it.copy(subtitleEdge = edge) } }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun <T> SubtitleChoices(options: List<Pair<T, String>>, selected: T, onPick: (T) -> Unit) {
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(Space.s)) {
+        options.forEach { (value, label) ->
+            GrokChoiceChip(label = label, selected = value == selected, onClick = { onPick(value) })
+        }
+    }
 }
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -697,5 +760,6 @@ internal fun sheetTitle(sheet: PlayerSheet): Int = when (sheet) {
     PlayerSheet.Equalizer -> R.string.player_sheet_equalizer
     PlayerSheet.Sleep -> R.string.player_sheet_sleep
     PlayerSheet.Ab -> R.string.player_sheet_ab
+    PlayerSheet.SubtitleStyle -> R.string.player_sheet_subtitle_style
     PlayerSheet.More, PlayerSheet.None -> R.string.player_more
 }

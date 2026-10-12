@@ -23,7 +23,9 @@ float lumaOf(vec3 c) {
 
 void main() {
     vec2 size = vec2(textureSize(uTex0, 0));
-    vec2 p = vTex * (size - vec2(1.0));
+    // Texel-center mapping: at 1:1 every output pixel hits a source texel exactly
+    // (the old `vTex * (size - 1)` drifted up to half a texel and blurred the edges).
+    vec2 p = vTex * size - vec2(0.5);
     if (uPath == 0) {
         oColor = vec4(sampleFrame(uTex0, p, size), 1.0);
         return;
