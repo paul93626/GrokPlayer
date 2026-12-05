@@ -3,7 +3,8 @@ package com.grokplayer.ui.library
 import android.net.Uri
 import android.text.format.Formatter
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
@@ -22,6 +23,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -48,6 +50,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import coil.ImageLoader
+import coil.memory.MemoryCache
 import coil.compose.SubcomposeAsyncImage
 import coil.decode.VideoFrameDecoder
 import coil.request.ImageRequest
@@ -80,7 +83,8 @@ internal fun rememberVideoImageLoader(): ImageLoader {
     val loader = remember(context) {
         ImageLoader.Builder(context)
             .components { add(VideoFrameDecoder.Factory()) }
-            .crossfade(true)
+            .memoryCache { MemoryCache.Builder(context).maxSizeBytes(16 * 1024 * 1024).build() }
+            .crossfade(false)
             .build()
     }
     DisposableEffect(loader) {
@@ -97,6 +101,7 @@ internal fun VideoGrid(
     onPlay: (index: Int) -> Unit,
     modifier: Modifier = Modifier,
     showFolder: Boolean = true,
+    header: (@Composable () -> Unit)? = null,
 ) {
     BoxWithConstraints(modifier) {
         // Compact phone 2 · medium (unfolded portrait / small tablet) 3 · expanded 4 · very wide 5.
@@ -113,6 +118,9 @@ internal fun VideoGrid(
             horizontalArrangement = Arrangement.spacedBy(Space.m),
             verticalArrangement = Arrangement.spacedBy(Space.l),
         ) {
+            header?.let { content ->
+                item(key = "header", span = { GridItemSpan(maxLineSpan) }) { content() }
+            }
             itemsIndexed(
                 items = videos,
                 key = { index, item -> "$index:${item.id}:${item.uri}" },
@@ -137,12 +145,16 @@ internal fun VideoList(
     modifier: Modifier = Modifier,
     showFolder: Boolean = true,
     onPlay: (index: Int) -> Unit,
+    header: (@Composable () -> Unit)? = null,
 ) {
     BoxWithConstraints(modifier) {
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
             contentPadding = wideListPadding(maxWidth),
         ) {
+            header?.let { content ->
+                item(key = "header") { content() }
+            }
             itemsIndexed(
                 items = videos,
                 key = { index, item -> "$index:${item.id}:${item.uri}" },
@@ -168,16 +180,19 @@ internal fun VideoListRow(
     onClick: () -> Unit,
     indent: Dp = 0.dp,
 ) {
+    val selection = LocalVideoSelection.current
     MediaRow(
         title = videoTitle(item),
         meta = videoMeta(item, showFolder),
-        onClick = onClick,
+        onClick = if (selection?.active == true) { { selection.toggle(item) } } else onClick,
+        onLongClick = selection?.let { { it.toggle(item) } },
         indent = indent,
         thumbnailWidth = 120.dp,
         thumbnailHeight = 68.dp,
         thumbnail = {
             VideoThumbnail(uri = item.uri, imageLoader = imageLoader, modifier = Modifier.fillMaxSize())
             VideoBadges(item, bookmark)
+            SelectionMark(item)
         },
     )
 }
@@ -186,6 +201,7 @@ internal fun VideoListRow(
  * The one list row used for videos and folders: thumbnail slot, two-line title, one meta
  * line and an optional trailing slot (NEW pill, chevron).
  */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 internal fun MediaRow(
     title: String,
@@ -197,13 +213,14 @@ internal fun MediaRow(
     modifier: Modifier = Modifier,
     indent: Dp = 0.dp,
     titleLines: Int = 2,
+    onLongClick: (() -> Unit)? = null,
     trailing: @Composable RowScope.() -> Unit = {},
 ) {
     Row(
         modifier = modifier
             .fillMaxWidth()
             .heightIn(min = 72.dp)
-            .clickable(onClick = onClick)
+            .combinedClickable(onLongClick = onLongClick, onClick = onClick)
             .padding(start = Space.l + indent, end = Space.s, top = Space.s, bottom = Space.s),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(Space.m),
@@ -243,20 +260,25 @@ private fun wideListPadding(maxWidth: Dp): PaddingValues {
     return PaddingValues(horizontal = side, vertical = Space.xs)
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun VideoGridItem(
+internal fun VideoGridItem(
     item: VideoItem,
     bookmark: Bookmark?,
     imageLoader: ImageLoader,
     showFolder: Boolean,
     onClick: () -> Unit,
 ) {
+    val selection = LocalVideoSelection.current
     // Flat item: the thumbnail carries the shape; no filled card behind the text.
     Column(
         modifier = Modifier
             .fillMaxWidth()
             .clip(GrokShapes.thumb)
-            .clickable(onClick = onClick),
+            .combinedClickable(
+                onLongClick = selection?.let { { it.toggle(item) } },
+                onClick = if (selection?.active == true) { { selection.toggle(item) } } else onClick,
+            ),
     ) {
         Box(
             modifier = Modifier
@@ -266,6 +288,7 @@ private fun VideoGridItem(
         ) {
             VideoThumbnail(uri = item.uri, imageLoader = imageLoader, modifier = Modifier.fillMaxSize())
             VideoBadges(item, bookmark)
+            SelectionMark(item)
         }
         Text(
             text = videoTitle(item),
@@ -379,7 +402,7 @@ internal fun VideoThumbnail(
                 model = ImageRequest.Builder(context)
                     .data(uri)
                     .videoFrameMillis(1000)
-                    .crossfade(true)
+                    .crossfade(false)
                     .build(),
                 contentDescription = preview,
                 imageLoader = imageLoader,

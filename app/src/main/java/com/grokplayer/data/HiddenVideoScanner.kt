@@ -10,7 +10,8 @@ import android.webkit.MimeTypeMap
 import com.grokplayer.domain.VideoItem
 import java.io.File
 import java.util.Locale
-import java.util.concurrent.ConcurrentHashMap
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -28,25 +29,45 @@ internal fun canScanHiddenFolders(): Boolean =
 /** Hidden videos on every mounted volume, minus the ones [known] (from MediaStore) already has. */
 suspend fun loadHiddenVideos(context: Context, known: List<VideoItem>): List<VideoItem> = withContext(Dispatchers.IO) {
     if (!canScanHiddenFolders()) return@withContext emptyList()
-    val knownKeys = known.mapTo(HashSet()) { (it.relativePath + it.displayName).lowercase(Locale.ROOT) }
-    val found = storageRoots(context).flatMap { root -> findHiddenVideos(root).map { root to it } }
-        .filter { (root, file) -> relativeDir(root, file).plus(file.name).lowercase(Locale.ROOT) !in knownKeys }
+    val knownKeys = known.mapTo(HashSet()) { "${it.storageVolume}/${it.relativePath}${it.displayName}".lowercase(Locale.ROOT) }
+    val cancellation = currentCoroutineContext()
+    val found = storageRoots(context).flatMap { root ->
+        cancellation.ensureActive()
+        val volume = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            context.getSystemService(StorageManager::class.java)?.getStorageVolume(root)?.mediaStoreVolumeName
+        } else null
+        val volumeName = volume ?: "external_primary"
+        findHiddenVideos(root, checkActive = { cancellation.ensureActive() })
+            .filter { "$volumeName/${relativeDir(root, it)}${it.name}".lowercase(Locale.ROOT) !in knownKeys }
+            .map { Triple(root, it, volumeName) }
+    }
     // Metadata is one MediaMetadataRetriever per file; run a few at once and cache by path+mtime.
     val io = Dispatchers.IO.limitedParallelism(4)
-    coroutineScope {
-        found.map { (root, file) -> async(io) { toVideoItem(root, file) } }.awaitAll()
+    val videos = ArrayList<VideoItem>(found.size)
+    for (offset in found.indices step 4) {
+        val batch = found.subList(offset, minOf(offset + 4, found.size))
+        cancellation.ensureActive()
+        videos += coroutineScope {
+            batch.map { (root, file, volume) -> async(io) {
+                currentCoroutineContext().ensureActive()
+                toVideoItem(root, file, volume)
+            } }.awaitAll()
+        }
     }
+    videos
 }
 
 /** Pure file walk (unit-tested): video files that MediaStore treats as hidden, below [root]. */
-internal fun findHiddenVideos(root: File, maxDepth: Int = 16): List<File> {
+internal fun findHiddenVideos(root: File, maxDepth: Int = 16, checkActive: () -> Unit = {}): List<File> {
     val out = ArrayList<File>()
     fun walk(dir: File, parentHidden: Boolean, depth: Int) {
+        checkActive()
         val children = dir.listFiles() ?: return
         val hidden = parentHidden ||
             (depth > 0 && dir.name.startsWith('.')) ||
             children.any { it.name.equals(".nomedia", ignoreCase = true) }
         for (child in children) {
+            checkActive()
             if (child.isDirectory) {
                 // Android/data and Android/obb are app-private and unreadable even with All files access.
                 if (depth == 1 && dir.name == "Android" && (child.name == "data" || child.name == "obb")) continue
@@ -78,11 +99,17 @@ private fun relativeDir(root: File, file: File): String {
 
 private data class Meta(val durationMs: Long, val width: Int, val height: Int)
 
-private val metaCache = ConcurrentHashMap<String, Meta>()
+private val metaCache = object : LinkedHashMap<String, Meta>(32, 0.75f, true) {
+    override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Meta>?): Boolean = size > 256
+}
 
-private fun toVideoItem(root: File, file: File): VideoItem {
-    val cacheKey = "${file.path}|${file.lastModified()}|${file.length()}"
-    val meta = metaCache.getOrPut(cacheKey) { readMeta(file) }
+private fun toVideoItem(root: File, file: File, volume: String): VideoItem {
+    val modified = file.lastModified()
+    val size = file.length()
+    val cacheKey = "${file.path}|$modified|$size"
+    val meta = synchronized(metaCache) { metaCache[cacheKey] } ?: readMeta(file)?.also {
+        synchronized(metaCache) { metaCache[cacheKey] = it }
+    } ?: Meta(0L, 0, 0)
     val parent = file.parentFile
     val parentPath = parent?.path.orEmpty()
     return VideoItem(
@@ -93,8 +120,8 @@ private fun toVideoItem(root: File, file: File): VideoItem {
         durationMs = meta.durationMs,
         width = meta.width,
         height = meta.height,
-        sizeBytes = file.length(),
-        dateAddedEpochSec = file.lastModified() / 1000L,
+        sizeBytes = size,
+        dateAddedEpochSec = modified / 1000L,
         // Same bucket id MediaStore derives (hash of the lowercased folder path, API 29+),
         // so a hidden file in an ordinary folder joins that folder instead of splitting it.
         bucketId = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
@@ -106,10 +133,11 @@ private fun toVideoItem(root: File, file: File): VideoItem {
         mimeType = MimeTypeMap.getSingleton()
             .getMimeTypeFromExtension(file.extension.lowercase(Locale.ROOT)) ?: "video/*",
         relativePath = relativeDir(root, file),
+        storageVolume = volume,
     )
 }
 
-private fun readMeta(file: File): Meta {
+private fun readMeta(file: File): Meta? {
     val retriever = MediaMetadataRetriever()
     return try {
         retriever.setDataSource(file.path)
@@ -123,7 +151,7 @@ private fun readMeta(file: File): Meta {
             height = if (rotation % 180 != 0) w else h,
         )
     } catch (_: RuntimeException) {
-        Meta(0L, 0, 0)
+        null // A temporary read failure must be retryable on the next refresh.
     } finally {
         runCatching { retriever.release() }
     }

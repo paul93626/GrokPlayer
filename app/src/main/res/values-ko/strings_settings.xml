@@ -13,8 +13,19 @@
     <string name="settings_subtitle_position_low">낮게</string>
     <string name="settings_subtitle_position_mid">중간</string>
     <string name="settings_subtitle_position_high">높게</string>
-    <string name="settings_subtitle_background">배경 상자</string>
-    <string name="settings_subtitle_background_summary">시스템 자막 스타일 대신 반투명 상자 위에 흰 글자로 표시</string>
+    <string name="settings_subtitle_background">배경</string>
+    <string name="settings_subtitle_text_color">글자색</string>
+    <string name="settings_subtitle_color_white">흰색</string>
+    <string name="settings_subtitle_color_yellow">노란색</string>
+    <string name="settings_subtitle_color_cyan">하늘색</string>
+    <string name="settings_subtitle_color_green">초록색</string>
+    <string name="settings_subtitle_bg_none">없음</string>
+    <string name="settings_subtitle_bg_translucent">반투명</string>
+    <string name="settings_subtitle_bg_black">검정</string>
+    <string name="settings_subtitle_edge">테두리</string>
+    <string name="settings_subtitle_edge_none">없음</string>
+    <string name="settings_subtitle_edge_outline">외곽선</string>
+    <string name="settings_subtitle_edge_shadow">그림자</string>
     <string name="settings_dynamic_color">배경화면 색상</string>
     <string name="settings_dynamic_color_summary">배경화면에서 가져온 Material You 강조색 사용</string>
     <string name="settings_section_about">정보</string>
@@ -55,6 +66,7 @@
     <string name="settings_orientation_sensor">자동 회전</string>
     <string name="settings_orientation_landscape">가로</string>
     <string name="settings_orientation_portrait">세로</string>
+    <string name="settings_orientation_video">영상 비율에 맞춤</string>
     <string name="settings_orientation_subtitle">자동 회전은 기기 방향을 따릅니다. 가로와 세로는 그 방향으로 고정됩니다.</string>
 
     <string name="settings_remember_brightness">밝기 기억</string>
@@ -65,4 +77,11 @@
     <string name="settings_about_body_motion">모션 보간은 클라우드 모델이 아니라 기기 안에서 하는 블록 매칭이며, 소리가 영상에 맞도록 원본 프레임 하나 정도의 지연이 더해집니다.</string>
     <string name="settings_about_body_fallback">HDR이거나 GPU가 지원하지 않으면 일반 재생으로 돌아갑니다.</string>
     <string name="settings_about_version">버전 %1$s</string>
+    <string name="settings_protect_titles">미디어 제목 보호</string>
+    <string name="settings_protect_titles_summary">알림과 시스템 미디어 조작부에는 일반 제목을 표시합니다. 앱 안의 제목은 유지합니다.</string>
+    <string name="settings_pin_controls">재생 조작부 고정</string>
+    <string name="settings_pin_controls_summary">자동 숨김을 끕니다. 영상 탭으로 직접 숨길 수 있습니다.</string>
+    <string name="settings_reduce_player_motion">재생 화면 모션 줄이기</string>
+    <string name="settings_reduce_player_motion_summary">조작부와 패널 전환을 줄입니다. 영상 프레임 보간 설정은 유지합니다.</string>
 </resources>
+

@@ -13,8 +13,19 @@
     <string name="settings_subtitle_position_low">Low</string>
     <string name="settings_subtitle_position_mid">Middle</string>
     <string name="settings_subtitle_position_high">High</string>
-    <string name="settings_subtitle_background">Background box</string>
-    <string name="settings_subtitle_background_summary">White text on a translucent box instead of the system caption style</string>
+    <string name="settings_subtitle_background">Background</string>
+    <string name="settings_subtitle_text_color">Text color</string>
+    <string name="settings_subtitle_color_white">White</string>
+    <string name="settings_subtitle_color_yellow">Yellow</string>
+    <string name="settings_subtitle_color_cyan">Cyan</string>
+    <string name="settings_subtitle_color_green">Green</string>
+    <string name="settings_subtitle_bg_none">None</string>
+    <string name="settings_subtitle_bg_translucent">Translucent</string>
+    <string name="settings_subtitle_bg_black">Black</string>
+    <string name="settings_subtitle_edge">Edge</string>
+    <string name="settings_subtitle_edge_none">None</string>
+    <string name="settings_subtitle_edge_outline">Outline</string>
+    <string name="settings_subtitle_edge_shadow">Drop shadow</string>
     <string name="settings_dynamic_color">Wallpaper colors</string>
     <string name="settings_dynamic_color_summary">Use Material You accent colors from your wallpaper</string>
     <string name="settings_section_about">About</string>
@@ -55,6 +66,7 @@
     <string name="settings_orientation_sensor">Sensor</string>
     <string name="settings_orientation_landscape">Landscape</string>
     <string name="settings_orientation_portrait">Portrait</string>
+    <string name="settings_orientation_video">Match video</string>
     <string name="settings_orientation_subtitle">Sensor follows the device. Landscape and portrait stay locked.</string>
 
     <string name="settings_remember_brightness">Remember brightness</string>
@@ -65,4 +77,11 @@
     <string name="settings_about_body_motion">Motion interpolation is on-device block matching, not a cloud model, and it adds roughly one source frame of latency so audio stays aligned.</string>
     <string name="settings_about_body_fallback">HDR and unsupported GPUs fall back to normal playback.</string>
     <string name="settings_about_version">Version %1$s</string>
+    <string name="settings_protect_titles">Protect media titles</string>
+    <string name="settings_protect_titles_summary">Use a generic title in notifications and system media controls. The in-app title stays visible.</string>
+    <string name="settings_pin_controls">Keep playback controls visible</string>
+    <string name="settings_pin_controls_summary">Disable automatic hiding. You can still hide controls by tapping the video.</string>
+    <string name="settings_reduce_player_motion">Reduce player interface motion</string>
+    <string name="settings_reduce_player_motion_summary">Reduce control and panel transitions. Video frame interpolation remains a separate setting.</string>
 </resources>
+

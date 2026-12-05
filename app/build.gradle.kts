@@ -23,6 +23,11 @@ android {
         vectorDrawables {
             useSupportLibrary = true
         }
+        // FFmpeg (nextlib) ships native libs for 4 ABIs; keep the ones our devices use
+        // (arm64 phones/tablets, x86_64 emulator) to roughly halve the APK.
+        ndk {
+            abiFilters += listOf("arm64-v8a", "x86_64")
+        }
     }
 
     buildTypes {
@@ -82,6 +87,9 @@ dependencies {
     implementation("androidx.media3:media3-exoplayer-dash:$media3")
     implementation("androidx.media3:media3-ui:$media3")
     implementation("androidx.media3:media3-session:$media3")
+    // FFmpeg audio decoders (DTS / DTS-HD, TrueHD, ...) that phones have no MediaCodec for.
+    // The version prefix must match media3 above.
+    implementation("io.github.anilbeesetti:nextlib-media3ext:$media3-0.16.0")
 
     implementation("io.coil-kt:coil-compose:2.7.0")
     implementation("io.coil-kt:coil-video:2.7.0")

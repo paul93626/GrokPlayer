@@ -4,9 +4,18 @@ package com.grokplayer.player
 
 import android.app.Application
 import android.app.PendingIntent
+import android.content.ContentValues
+import android.content.Context
 import android.content.Intent
+import android.graphics.Bitmap
 import android.media.audiofx.Equalizer
 import android.net.Uri
+import android.os.Build
+import android.os.Environment
+import android.os.Handler
+import android.os.Looper
+import android.provider.MediaStore
+import android.view.PixelCopy
 import android.view.Surface
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
@@ -24,7 +33,10 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
 import androidx.media3.session.MediaSession
+import com.grokplayer.R
+import kotlinx.coroutines.CancellationException
 import com.grokplayer.MainActivity
+import com.grokplayer.data.persistBookmarkWithRecovery
 import com.grokplayer.data.UserPreferences
 import com.grokplayer.data.VideoRepository
 import com.grokplayer.domain.AspectMode
@@ -49,6 +61,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import java.io.IOException
 
 data class PlayerUiState(
     val playing: Boolean = false,
@@ -65,6 +78,7 @@ data class PlayerUiState(
     val speed: Float = 1f,
     val aspect: AspectMode = AspectMode.FIT,
     val errorText: String? = null,
+    val bookmarkRecoveryWarning: Boolean = false,
     /** PlaybackException.errorCode of [errorText], 0 when there is no error. */
     val errorCode: Int = 0,
     val videoWidth: Int = 0,
@@ -73,6 +87,7 @@ data class PlayerUiState(
     val audioMime: String? = null,
     val audioSessionId: Int = 0,
     val cues: List<Cue> = emptyList(),
+    val subtitleDelayMs: Long = 0L,
     val repeatMode: Int = Player.REPEAT_MODE_OFF,
     val abA: Long? = null,
     val abB: Long? = null,
@@ -111,6 +126,18 @@ data class EqualizerUi(
     val bands: List<EqBand> = emptyList(),
     val currentPreset: Int = -1,
 )
+
+/**
+ * Pops every pending cue group due at [positionMs] (shifted by [delayMs]) and returns the
+ * last popped one, so a later group is never overwritten by an earlier one. Null if none is due.
+ */
+internal fun dueCues(pending: ArrayDeque<CueGroup>, positionMs: Long, delayMs: Long): CueGroup? {
+    var due: CueGroup? = null
+    while (pending.isNotEmpty() && pending.first().presentationTimeUs / 1000L + delayMs <= positionMs) {
+        due = pending.removeFirst()
+    }
+    return due
+}
 
 @UnstableApi
 class PlayerEngine(
@@ -153,6 +180,12 @@ class PlayerEngine(
     private var equalizer: Equalizer? = null
     private var equalizerSession: Int = 0
     private var lastPrefs: UserPrefs? = null
+    private val ownerToken = Any()
+    private val requests = PlaybackRequestGate()
+    private var playbackJob: Job? = null
+    private var pendingPreparation: (() -> Unit)? = null
+    private val displayTitles = mutableMapOf<String, String>()
+    fun ownsPlayback(): Boolean = !released && ActivePlayback.owns(ownerToken)
     private var loadedUris: List<String> = emptyList()
     private var loadedIndex: Int = -1
     private var released = false
@@ -160,6 +193,9 @@ class PlayerEngine(
     private var displaySurface: Surface? = null
     private var displayW = 0
     private var displayH = 0
+    private var subtitleDelayMs = 0L
+    /** Cue groups held back by [subtitleDelayMs]; drained by [dueCues] from [publishProgress]. */
+    private val pendingCues = ArrayDeque<CueGroup>()
     private var abA: Long? = null
     private var abB: Long? = null
     private var abMediaKey: String? = null
@@ -171,10 +207,9 @@ class PlayerEngine(
     private val listener = object : Player.Listener {
         override fun onIsPlayingChanged(isPlaying: Boolean) {
             if (released) return
-            ActivePlayback.playing = isPlaying
-            ShellBridge.playing = isPlaying
+            if (ownsPlayback()) { ActivePlayback.playing = isPlaying; ShellBridge.playing = isPlaying }
             _state.update { it.copy(playing = isPlaying) }
-            ActivePlayback.notifyChanged()
+            if (ownsPlayback()) ActivePlayback.notifyChanged()
             if (!isPlaying) saveBookmarkAsync(force = true)
         }
 
@@ -222,7 +257,17 @@ class PlayerEngine(
 
         override fun onCues(cueGroup: CueGroup) {
             if (released) return
+            if (subtitleDelayMs > 0L) {
+                pendingCues.addLast(cueGroup)
+                return
+            }
             _state.update { it.copy(cues = cueGroup.cues) }
+        }
+
+        override fun onPositionDiscontinuity(oldPosition: Player.PositionInfo, newPosition: Player.PositionInfo, reason: Int) {
+            // Seeks from the media session or system controls bypass seekTo, so catch them here too.
+            if (released || reason != Player.DISCONTINUITY_REASON_SEEK) return
+            clearDelayedCues()
         }
 
         override fun onAudioSessionIdChanged(audioSessionId: Int) {
@@ -233,24 +278,29 @@ class PlayerEngine(
 
         override fun onTracksChanged(tracks: Tracks) {
             if (released) return
+            autoSelectSubtitle(tracks)
             captureFormats()
             _state.update { it.copy(tracksGeneration = it.tracksGeneration + 1) }
         }
 
         override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
             if (released) return
+            // Unconditional: a repeat-one replay keeps the same key but must not inherit stale groups.
+            pendingCues.clear()
             val key = mediaItem?.localConfiguration?.uri?.toString()
             if (key != abMediaKey) {
                 abA = null
                 abB = null
                 abMediaKey = key
+                subtitleDelayMs = 0L
                 _state.update {
                     it.copy(
                         abA = null,
                         abB = null,
                         cues = emptyList(),
-                        videoWidth = 0,
-                        videoHeight = 0,
+                        subtitleDelayMs = 0L,
+                        // Keep the frame size: ExoPlayer only reports it again when it changes,
+                        // so zeroing here left the next same-size video without its quality badge.
                         videoMime = null,
                         audioMime = null,
                     )
@@ -274,8 +324,7 @@ class PlayerEngine(
     init {
         exo.addListener(listener)
         host.attach(exo)
-        ActivePlayback.controls = this
-        ActivePlayback.session = mediaSession
+        ActivePlayback.claim(ownerToken, this, mediaSession)
         ShellBridge.activePlayer = exo
         scope.launch {
             while (isActive && !released) {
@@ -288,48 +337,74 @@ class PlayerEngine(
     fun controls(): PlaybackControls = this
 
     fun playAll(items: List<VideoItem>, index: Int) {
-        if (released || items.isEmpty()) return
+        if (released || !ownsPlayback() || items.isEmpty()) return
+        val request = requests.next()
+        playbackJob?.cancel()
         val safeIndex = index.coerceIn(0, items.lastIndex)
-        val keys = items.map { it.uri.toString() }
-        if (keys == loadedUris && safeIndex == loadedIndex && player.playerError == null) return
-        loadedUris = keys
-        loadedIndex = safeIndex
-        _state.update { it.copy(hasMedia = true, errorText = null, errorCode = 0) }
         val snapshot = items.toList()
-        scope.launch {
-            val start = resumePositionMs(snapshot[safeIndex].uri)
-            withContext(Dispatchers.Main.immediate) {
-                if (released) return@withContext
-                val mediaItems = snapshot.map { mediaItem(it.uri, it.displayName) }
-                beginPlayback(mediaItems, safeIndex, start)
-            }
+        val keys = snapshot.map { it.uri.toString() }
+        if (keys == loadedUris && safeIndex == loadedIndex && player.playerError == null && _state.value.errorText == null) { pendingPreparation = null; return }
+        preparePlayback(request, snapshot[safeIndex].uri, keys, safeIndex) {
+            snapshot.map { mediaItem(it.uri, it.displayName) }
         }
     }
 
     fun playSingle(uri: Uri, title: String) {
-        if (released) return
-        val key = uri.toString()
-        if (loadedUris == listOf(key) && loadedIndex == 0 && player.playerError == null) return
-        loadedUris = listOf(key)
-        loadedIndex = 0
+        if (released || !ownsPlayback()) return
+        val request = requests.next()
+        playbackJob?.cancel()
+        val keys = listOf(uri.toString())
+        if (loadedUris == keys && loadedIndex == 0 && player.playerError == null && _state.value.errorText == null) { pendingPreparation = null; return }
+        preparePlayback(request, uri, keys, 0) {
+            listOf(mediaItem(uri, title.ifBlank { uri.lastPathSegment ?: "" }))
+        }
+    }
+
+    private fun preparePlayback(request: Long, uri: Uri, keys: List<String>, index: Int, items: () -> List<MediaItem>) {
+        pendingPreparation = { preparePlayback(requests.next(), uri, keys, index, items) }
         _state.update { it.copy(hasMedia = true, errorText = null, errorCode = 0) }
-        val safeTitle = title.ifBlank { uri.lastPathSegment ?: "" }
-        scope.launch {
-            val start = resumePositionMs(uri)
-            withContext(Dispatchers.Main.immediate) {
-                if (released) return@withContext
-                beginPlayback(listOf(mediaItem(uri, safeTitle)), 0, start)
+        playbackJob = scope.launch {
+            try {
+                val start = resumePositionMs(uri)
+                val sidecars = withContext(Dispatchers.IO) {
+                    keys.associateWith { findSidecarSubtitle(application, Uri.parse(it)) }
+                }
+                withContext(Dispatchers.Main.immediate) {
+                    if (!requests.mayStart(request, ownsPlayback(), released)) return@withContext
+                    beginPlayback(items().map { withSidecar(it, sidecars[it.mediaId]) }, index, start)
+                    loadedUris = keys
+                    loadedIndex = index
+                    pendingPreparation = null
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                if (requests.mayStart(request, ownsPlayback(), released)) {
+                    _state.update { it.copy(errorText = error.message ?: "Unable to open media", errorCode = PlaybackException.ERROR_CODE_UNSPECIFIED) }
+                }
             }
         }
     }
 
     fun applyPrefs(prefs: UserPrefs) {
         if (released) return
+        val titlePrivacyChanged = lastPrefs?.protectMediaTitles != prefs.protectMediaTitles
         lastPrefs = prefs
+        if (ownsPlayback()) ActivePlayback.protectTitle = prefs.protectMediaTitles
+        if (titlePrivacyChanged) {
+            for (index in 0 until player.mediaItemCount) {
+                val item = player.getMediaItemAt(index)
+                val original = displayTitles[item.localConfiguration?.uri.toString()] ?: item.mediaMetadata.title?.toString().orEmpty()
+                player.replaceMediaItem(index, item.buildUpon().setMediaMetadata(
+                    item.mediaMetadata.buildUpon().setTitle(systemTitle(original)).build(),
+                ).build())
+            }
+            publishIdentity(notify = true)
+        }
         host.setMode(prefs.interpolationMode)
         host.setTargetFps(prefs.targetFps)
         host.setPlaybackSpeed(player.playbackParameters.speed)
-        ShellBridge.allowPip = prefs.autoPip
+        if (ownsPlayback()) ShellBridge.allowPip = prefs.autoPip
         if (prefs.decoder != decoder) {
             decoder = prefs.decoder
             rebuildPlayer()
@@ -347,6 +422,46 @@ class PlayerEngine(
         if (!released) host.setDisplaySize(width, height)
     }
 
+    /** Copies the current video frame from the display surface into Pictures/GrokPlayer. [onDone] runs on the main thread. */
+    fun saveScreenshot(context: Context, onDone: (Boolean) -> Unit) {
+        val surface = displaySurface
+        val width = _state.value.videoWidth
+        val height = _state.value.videoHeight
+        if (released || surface == null || width <= 0 || height <= 0) {
+            onDone(false)
+            return
+        }
+        val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+        PixelCopy.request(surface, bitmap, { result ->
+            if (result != PixelCopy.SUCCESS) {
+                bitmap.recycle()
+                onDone(false)
+            } else {
+                scope.launch(Dispatchers.IO) {
+                    val saved = saveBitmapToMediaStore(context, bitmap)
+                    bitmap.recycle()
+                    withContext(Dispatchers.Main) { onDone(saved) }
+                }
+            }
+        }, Handler(Looper.getMainLooper()))
+    }
+
+    // note: positive delay only; showing cues earlier needs lookahead media3 doesn't expose.
+    /** Subtitle delay in ms, clamped to 0..10 s. */
+    fun setSubtitleDelay(ms: Long) {
+        if (released) return
+        val safe = ms.coerceIn(0L, 10_000L)
+        subtitleDelayMs = safe
+        pendingCues.clear()
+        _state.update { it.copy(subtitleDelayMs = safe, cues = emptyList()) }
+    }
+
+    private fun clearDelayedCues() {
+        pendingCues.clear()
+        if (subtitleDelayMs == 0L) return
+        _state.update { it.copy(cues = emptyList()) }
+    }
+
     fun setAspect(mode: AspectMode) {
         if (released) return
         host.setAspectMode(mode)
@@ -358,6 +473,7 @@ class PlayerEngine(
         val dur = positiveDuration(player.duration)
         val target = if (dur > 0L) positionMs.coerceIn(0L, dur) else positionMs.coerceAtLeast(0L)
         player.seekTo(target)
+        clearDelayedCues()
         _state.update { it.copy(positionMs = target, ended = false) }
     }
 
@@ -464,6 +580,28 @@ class PlayerEngine(
             .build()
     }
 
+    /**
+     * ExoPlayer only turns on subtitles flagged default/forced or matching a preferred
+     * language, so most MKV rips start silent-captioned. Pick one like other players do:
+     * the device language first, else the first playable track. Skipped once the user
+     * turned subtitles off or something is already showing.
+     */
+    private fun autoSelectSubtitle(tracks: Tracks) {
+        val selector = player.trackSelector as? DefaultTrackSelector ?: return
+        val params = selector.parameters
+        if (C.TRACK_TYPE_TEXT in params.disabledTrackTypes || tracks.isTypeSelected(C.TRACK_TYPE_TEXT)) return
+        val text = tracks.groups.filter { it.type == C.TRACK_TYPE_TEXT && it.isSupported }
+        if (text.isEmpty()) return
+        val language = java.util.Locale.getDefault().language
+        val candidates = text.flatMap { group -> (0 until group.length).filter(group::isTrackSupported).map { group to it } }
+        val (group, index) = candidates.firstOrNull { (g, i) -> g.getTrackFormat(i).language?.startsWith(language) == true }
+            ?: candidates.firstOrNull()
+            ?: return
+        selector.parameters = params.buildUpon()
+            .setOverrideForType(TrackSelectionOverride(group.mediaTrackGroup, index))
+            .build()
+    }
+
     fun disableSubtitles() {
         if (released) return
         val selector = player.trackSelector as? DefaultTrackSelector ?: return
@@ -538,7 +676,8 @@ class PlayerEngine(
     }
 
     override fun play() {
-        if (released) return
+        if (released || !ownsPlayback()) return
+        pendingPreparation?.let { retry -> playbackJob?.cancel(); retry(); return }
         when (player.playbackState) {
             Player.STATE_IDLE -> player.prepare()
             Player.STATE_ENDED -> player.seekTo(0)
@@ -549,18 +688,22 @@ class PlayerEngine(
 
     override fun pause() {
         if (released) return
+        requests.next()
+        playbackJob?.cancel()
         player.pause()
         saveBookmarkAsync(force = true)
     }
 
     override fun stop() {
         if (released) return
+        requests.next()
+        playbackJob?.cancel()
+        pendingPreparation = null
         saveBookmarkAsync(force = true)
         player.stop()
-        ActivePlayback.playing = false
-        ShellBridge.playing = false
+        if (ownsPlayback()) { ActivePlayback.playing = false; ShellBridge.playing = false }
         _state.update { it.copy(playing = false, playWhenReady = false, buffering = false) }
-        ActivePlayback.notifyChanged()
+        if (ownsPlayback()) ActivePlayback.notifyChanged()
     }
 
     override fun next() {
@@ -576,6 +719,9 @@ class PlayerEngine(
     fun release() {
         if (released) return
         released = true
+        requests.next()
+        playbackJob?.cancel()
+        pendingPreparation = null
         val key = runCatching { currentUriKey() }.getOrNull()
         val position = runCatching { exo.currentPosition }.getOrDefault(0L)
         val duration = runCatching { positiveDuration(exo.duration) }.getOrDefault(0L)
@@ -587,16 +733,13 @@ class PlayerEngine(
             }
         }
         sleepJob?.cancel()
-        ActivePlayback.controls = null
-        ActivePlayback.backgroundWanted = false
-        if (ActivePlayback.session === mediaSession) ActivePlayback.session = null
-        ActivePlayback.playing = false
-        ActivePlayback.title = ""
-        ActivePlayback.notifyChanged()
-        ShellBridge.activePlayer = null
-        ShellBridge.playing = false
-        runCatching {
-            application.stopService(android.content.Intent(application, PlaybackService::class.java))
+        if (ActivePlayback.release(ownerToken)) {
+            ActivePlayback.notifyChanged()
+            if (ShellBridge.activePlayer === exo) {
+                ShellBridge.activePlayer = null
+                ShellBridge.playing = false
+            }
+            runCatching { application.stopService(android.content.Intent(application, PlaybackService::class.java)) }
         }
         host.release()
         releaseEqualizer()
@@ -655,7 +798,7 @@ class PlayerEngine(
             if (trackParameters != null) {
                 (created.trackSelector as? DefaultTrackSelector)?.parameters = trackParameters
             }
-            ShellBridge.activePlayer = created
+            if (ownsPlayback()) ShellBridge.activePlayer = created
             host.attach(created)
             host.setDisplaySurface(displaySurface)
             if (displayW > 0 && displayH > 0) host.setDisplaySize(displayW, displayH)
@@ -717,6 +860,9 @@ class PlayerEngine(
                 current.copy(positionMs = position, durationMs = duration, bufferedMs = buffered)
             }
         }
+        if (pendingCues.isNotEmpty()) {
+            dueCues(pendingCues, position, subtitleDelayMs)?.let { due -> _state.update { it.copy(cues = due.cues) } }
+        }
         val start = abA
         val end = abB
         if (start != null && end != null && end > start && position >= end) {
@@ -742,9 +888,7 @@ class PlayerEngine(
         lastBookmarkAt = now
         scope.launch {
             bookmarkMutex.withLock {
-                runCatching {
-                    repository.saveBookmark(key, position, if (unknown) 0L else duration)
-                }
+                writeBookmark(key, position, duration)
             }
         }
     }
@@ -753,21 +897,24 @@ class PlayerEngine(
         if (key.isBlank() || positionMs < 1_000L) return
         val unknown = durationMs <= 0L
         if (!unknown && positionMs > durationMs - 1_000L) return
-        runCatching {
-            repository.saveBookmark(key, positionMs, if (unknown) 0L else durationMs)
-        }
+        persistBookmarkWithRecovery(
+            save = { repository.saveBookmark(key, positionMs, if (unknown) 0L else durationMs) },
+            onRecovery = { _state.update { it.copy(bookmarkRecoveryWarning = true) } },
+        )
     }
 
     private fun publishIdentity(notify: Boolean) {
         if (released) return
-        val title = player.mediaMetadata.title?.toString()?.takeIf { it.isNotBlank() }
+        val title = displayTitles[player.currentMediaItem?.localConfiguration?.uri.toString()]
+            ?: player.mediaMetadata.title?.toString()?.takeIf { it.isNotBlank() }
             ?: player.currentMediaItem?.localConfiguration?.uri?.lastPathSegment?.let(Uri::decode)
             ?: ""
-        val changed = ActivePlayback.title != title
-        ActivePlayback.title = title
+        val visibleTitle = systemTitle(title)
+        val changed = ActivePlayback.title != visibleTitle
+        if (ownsPlayback()) ActivePlayback.title = visibleTitle
         val mediaUri = player.currentMediaItem?.localConfiguration?.uri?.toString()
         _state.update { it.copy(title = title, mediaUri = mediaUri, hasMedia = it.hasMedia || title.isNotBlank() || player.mediaItemCount > 0) }
-        if (notify && changed) ActivePlayback.notifyChanged()
+        if (notify && changed && ownsPlayback()) ActivePlayback.notifyChanged()
     }
 
     private fun captureFormats() {
@@ -788,12 +935,26 @@ class PlayerEngine(
         return (uri ?: item.mediaId).takeIf { it.isNotBlank() }
     }
 
+    private fun systemTitle(title: String): String =
+        if (lastPrefs?.protectMediaTitles != false) application.getString(R.string.player_notification_title) else title
+
     private fun mediaItem(uri: Uri, title: String): MediaItem {
+        displayTitles[uri.toString()] = title
         return MediaItem.Builder()
             .setUri(uri)
             .setMediaId(uri.toString())
-            .setMediaMetadata(MediaMetadata.Builder().setTitle(title).build())
+            .setMediaMetadata(MediaMetadata.Builder().setTitle(systemTitle(title)).build())
             .build()
+    }
+
+    private fun withSidecar(item: MediaItem, subtitle: java.io.File?): MediaItem {
+        if (subtitle == null) return item
+        val uri = Uri.fromFile(subtitle)
+        val config = MediaItem.SubtitleConfiguration.Builder(uri)
+            .setMimeType(subtitleMime(uri))
+            .setSelectionFlags(C.SELECTION_FLAG_DEFAULT)
+            .build()
+        return item.buildUpon().setSubtitleConfigurations(listOf(config)).build()
     }
 
     private fun subtitleMime(uri: Uri): String {
@@ -846,7 +1007,7 @@ class PlayerEngine(
             val bandCount = effect.numberOfBands.toInt()
             val presets = ArrayList<EqPreset>(presetCount)
             for (index in 0 until presetCount) {
-                presets.add(EqPreset(index, effect.getPresetName(index.toShort())))
+                presets.add(EqPreset(index, effect.getPresetName(index.toShort()).replace("\u0000", "")))
             }
             val bands = ArrayList<EqBand>(bandCount)
             for (index in 0 until bandCount) {
@@ -890,6 +1051,29 @@ class PlayerEngine(
         _equalizer.value = EqualizerUi()
     }
 
+    private fun saveBitmapToMediaStore(context: Context, bitmap: Bitmap): Boolean {
+        val values = ContentValues().apply {
+            put(MediaStore.Images.Media.DISPLAY_NAME, "GrokPlayer_${System.currentTimeMillis()}.png")
+            put(MediaStore.Images.Media.MIME_TYPE, "image/png")
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                put(MediaStore.Images.Media.RELATIVE_PATH, Environment.DIRECTORY_PICTURES + "/GrokPlayer")
+            }
+        }
+        return try {
+            val resolver = context.contentResolver
+            val uri = resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values) ?: return false
+            val written = resolver.openOutputStream(uri)?.use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) } ?: false
+            if (!written) runCatching { resolver.delete(uri, null, null) }
+            written
+        } catch (_: IOException) {
+            false
+        } catch (_: SecurityException) {
+            false
+        } catch (_: IllegalArgumentException) {
+            false
+        }
+    }
+
     private fun describe(error: PlaybackException): String {
         val message = error.message
         if (!message.isNullOrBlank()) return message
@@ -901,3 +1085,4 @@ class PlayerEngine(
         return if (durationMs <= 0L || durationMs == C.TIME_UNSET) 0L else durationMs
     }
 }
+

@@ -32,11 +32,16 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.BarChart
 import androidx.compose.material.icons.filled.Bedtime
+import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.FileOpen
+import androidx.compose.material.icons.filled.FormatColorText
+import androidx.compose.material.icons.filled.Headphones
 import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.Memory
 import androidx.compose.material.icons.filled.PictureInPictureAlt
+import androidx.compose.material.icons.filled.PlaylistPlay
 import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material.icons.filled.Repeat
 import androidx.compose.material.icons.filled.RepeatOne
@@ -69,12 +74,21 @@ import androidx.media3.common.C
 import androidx.media3.common.Player
 import com.grokplayer.R
 import com.grokplayer.domain.AspectMode
+import com.grokplayer.domain.DecoderPreference
 import com.grokplayer.domain.InterpolationMode
 import com.grokplayer.domain.OrientationLock
+import com.grokplayer.domain.UserPrefs
+import com.grokplayer.domain.VideoItem
 import com.grokplayer.player.EqBand
 import com.grokplayer.player.PlayerEngine
 import com.grokplayer.player.PlayerTrack
+import com.grokplayer.ui.SubtitleBackgrounds
+import com.grokplayer.ui.SubtitleEdges
+import com.grokplayer.ui.SubtitlePositions
+import com.grokplayer.ui.SubtitleScales
+import com.grokplayer.ui.SubtitleTextColors
 import com.grokplayer.ui.components.GrokChoiceChip
+import com.grokplayer.ui.components.displayTitle
 import com.grokplayer.ui.theme.Accent
 import com.grokplayer.ui.theme.AccentSoft
 import com.grokplayer.ui.theme.AccentTint
@@ -102,6 +116,8 @@ internal data class MoreState(
     val repeatMode: Int,
     val orientation: OrientationLock,
     val canPip: Boolean,
+    val decoder: DecoderPreference,
+    val backgroundPlay: Boolean,
 )
 
 internal class MoreActions(
@@ -109,6 +125,9 @@ internal class MoreActions(
     val onOpen: (PlayerSheet) -> Unit,
     val onCycleRepeat: () -> Unit,
     val onCycleOrientation: () -> Unit,
+    val onCycleDecoder: () -> Unit,
+    val onToggleBackground: () -> Unit,
+    val onScreenshot: () -> Unit,
     val onPip: () -> Unit,
     val onShowGuide: () -> Unit,
 )
@@ -126,8 +145,14 @@ internal fun Sheet(
     modifier: Modifier,
     onPickInterpolation: (InterpolationMode) -> Unit,
     onDismiss: () -> Unit,
-    onBackToMore: (() -> Unit)?,
+    onBack: (() -> Unit)?,
     onPickSubtitle: () -> Unit,
+    onOpenSubtitleStyle: () -> Unit,
+    prefs: UserPrefs,
+    onUpdatePrefs: ((UserPrefs) -> UserPrefs) -> Unit,
+    queueItems: List<VideoItem>,
+    queueIndex: Int,
+    onPickQueue: (Int) -> Unit,
 ) {
     Box(modifier = Modifier.fillMaxSize()) {
         Box(
@@ -171,8 +196,8 @@ internal fun Sheet(
                 .padding(start = Space.xl, end = Space.s, top = Space.s, bottom = Space.l),
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                if (onBackToMore != null) {
-                    IconButton(onClick = onBackToMore, modifier = Modifier.padding(end = Space.xs)) {
+                if (onBack != null) {
+                    IconButton(onClick = onBack, modifier = Modifier.padding(end = Space.xs)) {
                         Icon(
                             Icons.AutoMirrored.Filled.ArrowBack,
                             contentDescription = stringResource(R.string.player_back),
@@ -202,11 +227,13 @@ internal fun Sheet(
                     }
                     PlayerSheet.Aspect -> AspectSheet(state.aspect) { mode -> engine.setAspect(mode) }
                     PlayerSheet.Interpolation -> InterpolationSheet(interpolationMode, onPickInterpolation)
-                    PlayerSheet.Tracks -> TracksSheet(engine, state.tracksGeneration, onPickSubtitle)
+                    PlayerSheet.Tracks -> TracksSheet(engine, state.tracksGeneration, onPickSubtitle, onOpenSubtitleStyle, state.subtitleDelayMs) { engine.setSubtitleDelay(it) }
                     PlayerSheet.Equalizer -> EqualizerSheet(equalizer, engine)
                     PlayerSheet.Sleep -> SleepSheet(state.sleepMinutes) { engine.setSleepMinutes(it) }
                     PlayerSheet.Ab -> AbSheet(state, engine)
+                    PlayerSheet.SubtitleStyle -> SubtitleStyleSheet(prefs, onUpdatePrefs)
                     PlayerSheet.More -> MoreSheet(more, moreActions)
+                    PlayerSheet.Queue -> QueueSheet(queueItems, queueIndex, onPickQueue)
                     PlayerSheet.None -> Unit
                 }
             }
@@ -312,7 +339,14 @@ internal fun InterpolationSheet(current: InterpolationMode, onPick: (Interpolati
 }
 
 @Composable
-internal fun TracksSheet(engine: PlayerEngine, generation: Int, onPickSubtitle: () -> Unit) {
+internal fun TracksSheet(
+    engine: PlayerEngine,
+    generation: Int,
+    onPickSubtitle: () -> Unit,
+    onOpenSubtitleStyle: () -> Unit,
+    subtitleDelayMs: Long,
+    onSubtitleDelay: (Long) -> Unit,
+) {
     val audio = remember(generation, engine) { engine.tracks(C.TRACK_TYPE_AUDIO) }
     val text = remember(generation, engine) { engine.tracks(C.TRACK_TYPE_TEXT) }
     SectionLabel(stringResource(R.string.player_audio))
@@ -343,12 +377,76 @@ internal fun TracksSheet(engine: PlayerEngine, generation: Int, onPickSubtitle: 
             selected = track.selected,
         ) { engine.selectTrack(track.groupIndex, track.trackIndex) }
     }
+    SectionLabel(stringResource(R.string.player_subtitle_delay))
+    Row(horizontalArrangement = Arrangement.spacedBy(Space.s), verticalAlignment = Alignment.CenterVertically) {
+        GrokChoiceChip("−0.5s", false, { onSubtitleDelay(subtitleDelayMs - 500) }, role = Role.Button)
+        GrokChoiceChip(
+            label = "+%.1fs".format(subtitleDelayMs / 1000f),
+            selected = subtitleDelayMs != 0L,
+            onClick = { onSubtitleDelay(0L) },
+            role = Role.Button,
+        )
+        GrokChoiceChip("+0.5s", false, { onSubtitleDelay(subtitleDelayMs + 500) }, role = Role.Button)
+    }
+    Text(
+        text = stringResource(R.string.player_subtitle_delay_hint),
+        color = TextMuted,
+        style = MaterialTheme.typography.bodySmall,
+        modifier = Modifier.padding(top = Space.xs),
+    )
     SelectRow(
         text = stringResource(R.string.player_load_subtitle),
         selected = false,
         leading = Icons.Filled.FileOpen,
         onClick = onPickSubtitle,
     )
+    SelectRow(
+        text = stringResource(R.string.player_subtitle_style),
+        selected = false,
+        leading = Icons.Filled.FormatColorText,
+        onClick = onOpenSubtitleStyle,
+    )
+}
+
+@Composable
+internal fun SubtitleStyleSheet(prefs: UserPrefs, onUpdate: ((UserPrefs) -> UserPrefs) -> Unit) {
+    SectionLabel(stringResource(R.string.settings_subtitle_size))
+    SubtitleChoices(
+        options = SubtitleScales.map { scale ->
+            scale to stringResource(R.string.settings_percent_value, (scale * 100).roundToInt())
+        },
+        selected = SubtitleScales.minByOrNull { abs(it - prefs.subtitleScale) } ?: 1f,
+    ) { scale -> onUpdate { it.copy(subtitleScale = scale) } }
+    SectionLabel(stringResource(R.string.settings_subtitle_position))
+    SubtitleChoices(
+        options = SubtitlePositions.map { (position, label) -> position to stringResource(label) },
+        selected = prefs.subtitlePosition.coerceIn(0, 2),
+    ) { position -> onUpdate { it.copy(subtitlePosition = position) } }
+    SectionLabel(stringResource(R.string.settings_subtitle_text_color))
+    SubtitleChoices(
+        options = SubtitleTextColors.map { (color, label) -> color to stringResource(label) },
+        selected = prefs.subtitleTextColor,
+    ) { color -> onUpdate { it.copy(subtitleTextColor = color) } }
+    SectionLabel(stringResource(R.string.settings_subtitle_background))
+    SubtitleChoices(
+        options = SubtitleBackgrounds.map { (color, label) -> color to stringResource(label) },
+        selected = prefs.subtitleBackgroundColor,
+    ) { color -> onUpdate { it.copy(subtitleBackgroundColor = color) } }
+    SectionLabel(stringResource(R.string.settings_subtitle_edge))
+    SubtitleChoices(
+        options = SubtitleEdges.map { (edge, label) -> edge to stringResource(label) },
+        selected = prefs.subtitleEdge,
+    ) { edge -> onUpdate { it.copy(subtitleEdge = edge) } }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun <T> SubtitleChoices(options: List<Pair<T, String>>, selected: T, onPick: (T) -> Unit) {
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(Space.s)) {
+        options.forEach { (value, label) ->
+            GrokChoiceChip(label = label, selected = value == selected, onClick = { onPick(value) })
+        }
+    }
 }
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -438,11 +536,38 @@ internal fun AbSheet(state: com.grokplayer.player.PlayerUiState, engine: PlayerE
     }
 }
 
+@Composable
+internal fun QueueSheet(items: List<VideoItem>, currentIndex: Int, onPick: (Int) -> Unit) {
+    if (items.isEmpty()) {
+        Text(
+            text = stringResource(R.string.player_queue_empty),
+            color = TextMuted,
+            style = MaterialTheme.typography.bodyMedium,
+            modifier = Modifier.padding(vertical = Space.s),
+        )
+        return
+    }
+    items.forEachIndexed { index, item ->
+        SelectRow(
+            text = displayTitle(item.displayName),
+            supporting = formatTime(item.durationMs),
+            selected = index == currentIndex,
+        ) { onPick(index) }
+    }
+}
+
 /** Icon grid (4 columns) with each tool's current state under its label. */
 @Composable
 internal fun MoreSheet(state: MoreState, actions: MoreActions) {
     val on = stringResource(R.string.player_state_on)
     val off = stringResource(R.string.player_state_off)
+    val decoderLabel = stringResource(
+        when (state.decoder) {
+            DecoderPreference.AUTO -> R.string.settings_decoder_auto
+            DecoderPreference.HARDWARE -> R.string.settings_decoder_hardware
+            DecoderPreference.SOFTWARE -> R.string.settings_decoder_software
+        },
+    )
     val tiles = buildList {
         add(MoreTile(Icons.Filled.Info, stringResource(R.string.player_show_info), if (state.showInfo) on else off, state.showInfo, actions.onToggleInfo))
         add(MoreTile(Icons.Filled.BarChart, stringResource(R.string.player_equalizer), null, false) { actions.onOpen(PlayerSheet.Equalizer) })
@@ -486,6 +611,26 @@ internal fun MoreSheet(state: MoreState, actions: MoreActions) {
                 actions.onCycleOrientation,
             ),
         )
+        add(
+            MoreTile(
+                Icons.Filled.Memory,
+                stringResource(R.string.player_decoder),
+                decoderLabel,
+                state.decoder != DecoderPreference.AUTO,
+                actions.onCycleDecoder,
+            ),
+        )
+        add(
+            MoreTile(
+                Icons.Filled.Headphones,
+                stringResource(R.string.player_background),
+                if (state.backgroundPlay) on else off,
+                state.backgroundPlay,
+                actions.onToggleBackground,
+            ),
+        )
+        add(MoreTile(Icons.Filled.PlaylistPlay, stringResource(R.string.player_queue), null, false) { actions.onOpen(PlayerSheet.Queue) })
+        add(MoreTile(Icons.Filled.CameraAlt, stringResource(R.string.player_screenshot), null, false, actions.onScreenshot))
         if (state.canPip) {
             add(MoreTile(Icons.Filled.PictureInPictureAlt, stringResource(R.string.player_pip), null, false, actions.onPip))
         }
@@ -678,6 +823,7 @@ internal fun orientationLabelId(lock: OrientationLock): Int = when (lock) {
     OrientationLock.SENSOR -> R.string.player_orientation_auto
     OrientationLock.LANDSCAPE -> R.string.player_orientation_landscape
     OrientationLock.PORTRAIT -> R.string.player_orientation_portrait
+    OrientationLock.VIDEO -> R.string.settings_orientation_video
 }
 
 @Composable
@@ -697,5 +843,7 @@ internal fun sheetTitle(sheet: PlayerSheet): Int = when (sheet) {
     PlayerSheet.Equalizer -> R.string.player_sheet_equalizer
     PlayerSheet.Sleep -> R.string.player_sheet_sleep
     PlayerSheet.Ab -> R.string.player_sheet_ab
+    PlayerSheet.SubtitleStyle -> R.string.player_sheet_subtitle_style
+    PlayerSheet.Queue -> R.string.player_sheet_queue
     PlayerSheet.More, PlayerSheet.None -> R.string.player_more
 }

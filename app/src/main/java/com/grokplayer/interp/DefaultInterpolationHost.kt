@@ -1,5 +1,6 @@
 package com.grokplayer.interp
 
+import java.util.concurrent.Executors
 import android.content.Context
 import android.hardware.display.DisplayManager
 import android.media.MediaFormat
@@ -13,6 +14,7 @@ import android.view.Choreographer
 import android.view.Display
 import android.view.Surface
 import androidx.media3.common.C
+import androidx.media3.common.ColorInfo
 import androidx.media3.common.Format
 import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
@@ -31,8 +33,9 @@ import kotlin.math.roundToInt
 
 /**
  * GLES frame interpolator. ExoPlayer draws into an OES surface owned by the
- * "grok-interp" thread. The display surface is an EGL window, except on the
- * HDR and GLES-init fallbacks, which are the only direct ExoPlayer paths.
+ * "grok-interp" thread. The display surface is an EGL window while interpolation
+ * is on; with it off, and on the HDR and GLES-init fallbacks, ExoPlayer draws to
+ * the display directly so the system compositor scales the picture.
  */
 @UnstableApi
 class DefaultInterpolationHost(
@@ -52,6 +55,7 @@ class DefaultInterpolationHost(
     @Volatile private var glHandler: Handler? = null
     @Volatile private var engine: GlInterpEngine? = null
     @Volatile private var engineToken: Int = 0
+    private var glRetiring = false
     @Volatile private var glStarted: Boolean = false
     @Volatile private var direct: Boolean = false
     @Volatile private var directReason: String? = null
@@ -173,6 +177,7 @@ class DefaultInterpolationHost(
         player.setVideoFrameMetadataListener(metadataListener)
         startPositionClock()
         ensureGl()
+        syncPassthrough()
         val format = player.videoFormat
         if (format != null && format.width > 0 && format.height > 0) {
             val rotation = normalizeRotation(format.rotationDegrees)
@@ -267,7 +272,31 @@ class DefaultInterpolationHost(
             setDelayUs(0L)
         }
         applyPanelRate(displaySurface)
+        syncPassthrough()
         publish()
+    }
+
+    /**
+     * With interpolation off the GL copy only costs quality (bilinear scaling without
+     * mipmaps, 8-bit intermediate), so hand the display straight to the decoder.
+     * HDR always goes direct: the RGBA8 GL path would tone-clip it. GL failures keep
+     * their own reason and are never undone here.
+     */
+    private fun syncPassthrough() {
+        val bound = player ?: return
+        if (released) return
+        val want = when {
+            ColorInfo.isTransferHdr(bound.videoFormat?.colorInfo) -> HDR_REASON
+            session.mode == InterpolationMode.OFF -> PASSTHROUGH_REASON
+            else -> null
+        }
+        val ours = directReason == PASSTHROUGH_REASON || directReason == HDR_REASON
+        when {
+            direct && !ours -> Unit
+            want != null && !direct -> enterDirect(want)
+            want != null && directReason != want -> { directReason = want; publish() }
+            want == null && direct -> exitDirect()
+        }
     }
 
     override fun setTargetFps(fps: Int) {
@@ -317,7 +346,7 @@ class DefaultInterpolationHost(
     }
 
     private fun ensureGl() {
-        if (glThread != null || released) return
+        if (glThread != null || released || glRetiring) return
         val token = ++engineToken
         val thread = HandlerThread("grok-interp")
         thread.start()
@@ -337,6 +366,7 @@ class DefaultInterpolationHost(
 
     private fun shutdownGl() {
         val thread = glThread ?: return
+        glRetiring = true
         val handler = glHandler
         val created = engine
         engineToken++
@@ -353,6 +383,13 @@ class DefaultInterpolationHost(
                         Log.e(TAG, "release", t)
                     } finally {
                         thread.looper.quitSafely()
+                        mainHandler.post {
+                            glRetiring = false
+                            if (!released && player != null) {
+                                session.resetPlaybackSegment()
+                                ensureGl()
+                            }
+                        }
                     }
                 }
             } catch (t: Throwable) {
@@ -361,10 +398,13 @@ class DefaultInterpolationHost(
             }
         } else {
             thread.quitSafely()
+            glRetiring = false
         }
-        if (Looper.myLooper() != thread.looper) {
+        // Never block the UI on a driver teardown. The GL thread still owns release/quit.
+        glReaper.execute {
             try {
                 thread.join(3_000)
+                if (thread.isAlive) Log.w(TAG, "GL teardown still pending after 3 seconds")
             } catch (_: InterruptedException) {
                 Thread.currentThread().interrupt()
             }
@@ -373,6 +413,7 @@ class DefaultInterpolationHost(
 
     private fun pollPlayer() {
         val bound = player ?: return
+        syncPassthrough()
         session.positionUs = bound.currentPosition * 1_000L
         if (refreshTick++ % 60 == 0) session.refreshHz = readRefresh()
         val format = bound.videoFormat ?: return
@@ -606,6 +647,8 @@ class DefaultInterpolationHost(
                     val bound = player
                     if (bound != null) runCatching { bound.setVideoSurface(surface) }
                 }
+                // A mode switch that arrived before GL was ready could not exit passthrough yet.
+                syncPassthrough()
                 publish()
             }
         }
@@ -639,5 +682,12 @@ class DefaultInterpolationHost(
 
     private companion object {
         const val TAG = "GrokInterp"
+        const val HDR_REASON = "HDR"
     }
+}
+
+
+/** One daemon wait lane; release work remains on each original GL thread. */
+private val glReaper = Executors.newSingleThreadExecutor { task ->
+    Thread(task, "GrokGL-Reaper").apply { isDaemon = true }
 }

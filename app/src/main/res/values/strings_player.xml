@@ -18,6 +18,7 @@
     <string name="player_subtitles">Subtitles</string>
     <string name="player_subtitles_off">Off</string>
     <string name="player_load_subtitle">Load subtitle file…</string>
+    <string name="player_subtitle_style">Subtitle style</string>
     <string name="player_equalizer">Equalizer</string>
     <string name="player_sleep">Sleep timer</string>
     <string name="player_sleep_off">Off</string>
@@ -89,6 +90,7 @@
     <string name="player_sheet_aspect">Aspect ratio</string>
     <string name="player_sheet_interpolation">Frame interpolation</string>
     <string name="player_sheet_tracks">Audio and subtitles</string>
+    <string name="player_sheet_subtitle_style">Subtitle style</string>
     <string name="player_sheet_equalizer">Equalizer</string>
     <string name="player_sheet_sleep">Sleep timer</string>
     <string name="player_sheet_ab">A-B repeat</string>
@@ -143,4 +145,21 @@
     <string name="player_track_71">7.1</string>
     <string name="player_track_lang_unknown">Unknown language</string>
     <string name="player_locked_hint">Screen locked</string>
+    <string name="player_interp_summary">Requested %1$s · Effective %2$s</string>
+    <string name="player_bookmark_recovery">Damaged resume history was preserved for recovery. Do not clear app data. New positions may be limited until recovery.</string>
+    <string name="player_hud_path">Output</string>
+    <string name="player_hud_path_direct">Direct (system scaler)</string>
+    <string name="player_hud_path_gpu">GPU shader</string>
+    <string name="player_quality_info">Show playback info</string>
+    <string name="player_sheet_queue">Playlist</string>
+    <string name="player_queue">Playlist</string>
+    <string name="player_queue_empty">Nothing queued</string>
+    <string name="player_subtitle_delay">Subtitle delay</string>
+    <string name="player_subtitle_delay_hint">Delays subtitles that appear too early</string>
+    <string name="player_decoder">Decoder</string>
+    <string name="player_background">Background play</string>
+    <string name="player_screenshot">Screenshot</string>
+    <string name="player_screenshot_saved">Saved to Pictures/GrokPlayer</string>
+    <string name="player_screenshot_failed">Couldn\'t save screenshot</string>
 </resources>
+

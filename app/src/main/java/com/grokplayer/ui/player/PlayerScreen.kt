@@ -1,5 +1,6 @@
 package com.grokplayer.ui.player
 
+import com.grokplayer.ui.components.resolutionLabel
 import android.Manifest
 import android.app.Activity
 import android.content.Context
@@ -8,8 +9,14 @@ import android.content.Intent
 import android.content.pm.ActivityInfo
 import android.content.pm.PackageManager
 import android.media.AudioManager
+import android.media.audiofx.LoudnessEnhancer
 import android.os.Build
 import android.os.SystemClock
+import android.view.accessibility.AccessibilityManager
+import androidx.compose.ui.platform.LocalAccessibilityManager
+import androidx.compose.ui.platform.LocalInputModeManager
+import androidx.compose.ui.input.InputMode
+import androidx.compose.ui.focus.onFocusChanged
 import android.view.SurfaceHolder
 import android.view.SurfaceView
 import android.view.WindowManager
@@ -17,6 +24,7 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -71,11 +79,16 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.CustomAccessibilityAction
@@ -84,6 +97,7 @@ import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -115,6 +129,11 @@ import com.grokplayer.ui.theme.TextMuted
 import com.grokplayer.ui.theme.TextPrimary
 import kotlin.math.abs
 import kotlin.math.roundToInt
+import com.grokplayer.domain.AspectMode
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.unit.Constraints
+import com.grokplayer.player.AspectLayout
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
@@ -122,6 +141,7 @@ import android.widget.Toast
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
 import com.grokplayer.ui.components.displayTitle
+import com.grokplayer.ui.theme.GrokShapes
 import com.grokplayer.ui.theme.Motion
 import com.grokplayer.ui.theme.OnVideo
 import com.grokplayer.ui.theme.Space
@@ -136,20 +156,41 @@ internal enum class PlayerSheet {
     Equalizer,
     Sleep,
     Ab,
+    SubtitleStyle,
+    Queue,
 }
 
 internal val Speeds = floatArrayOf(0.5f, 0.75f, 1f, 1.25f, 1.5f, 2f, 3f, 4f)
 
 /** Panels reached from the More grid; they show a back arrow to it. */
-internal val MoreChildren = setOf(PlayerSheet.Equalizer, PlayerSheet.Sleep, PlayerSheet.Ab)
+internal val MoreChildren = setOf(PlayerSheet.Equalizer, PlayerSheet.Sleep, PlayerSheet.Ab, PlayerSheet.Queue)
+
+/** The panel a sub-panel returns to on back; null for top-level sheets. */
+internal fun parentSheet(sheet: PlayerSheet): PlayerSheet? = when (sheet) {
+    in MoreChildren -> PlayerSheet.More
+    PlayerSheet.SubtitleStyle -> PlayerSheet.Tracks
+    else -> null
+}
 
 internal fun orientationToast(context: Context, lock: OrientationLock): String = context.getString(
     when (lock) {
         OrientationLock.LANDSCAPE -> R.string.player_rotate_locked_landscape
         OrientationLock.PORTRAIT -> R.string.player_rotate_locked_portrait
-        OrientationLock.SENSOR -> R.string.player_orientation_auto
+        OrientationLock.SENSOR, OrientationLock.VIDEO -> R.string.player_orientation_auto
     },
 )
+
+/** Screen orientation to request for [lock]; VIDEO follows the picture's shape once its size is known. */
+internal fun resolveOrientation(lock: OrientationLock, videoWidth: Int, videoHeight: Int): Int = when (lock) {
+    OrientationLock.LANDSCAPE -> ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+    OrientationLock.PORTRAIT -> ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
+    OrientationLock.SENSOR -> ActivityInfo.SCREEN_ORIENTATION_SENSOR
+    OrientationLock.VIDEO -> when {
+        videoWidth <= 0 || videoHeight <= 0 -> ActivityInfo.SCREEN_ORIENTATION_SENSOR
+        videoWidth >= videoHeight -> ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+        else -> ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
+    }
+}
 internal val SleepChoices = intArrayOf(15, 30, 45, 60)
 
 /** After a double-tap seek, single taps on the same side keep seeking for this long. */
@@ -171,6 +212,18 @@ fun PlayerScreen(onBack: () -> Unit) {
     val prefsState = rememberUpdatedState(prefs)
     val engineState = rememberUpdatedState(engine)
 
+    val accessibility = LocalAccessibilityManager.current
+    val inputMode = LocalInputModeManager.current.inputMode
+    val touchManager = remember(context) { context.getSystemService(AccessibilityManager::class.java) }
+    var touchExploration by remember { mutableStateOf(touchManager?.isTouchExplorationEnabled == true) }
+    var controlsFocused by remember { mutableStateOf(false) }
+    var dockFocused by remember { mutableStateOf(false) }
+    var dockHeightPx by remember { mutableIntStateOf(0) }
+    DisposableEffect(touchManager) {
+        val listener = AccessibilityManager.TouchExplorationStateChangeListener { touchExploration = it }
+        touchManager?.addTouchExplorationStateChangeListener(listener)
+        onDispose { touchManager?.removeTouchExplorationStateChangeListener(listener) }
+    }
     var controlsVisible by remember { mutableStateOf(true) }
     var locked by remember { mutableStateOf(false) }
     // While locked, the unlock button shows briefly and comes back on any tap (MX-style).
@@ -204,6 +257,32 @@ fun PlayerScreen(onBack: () -> Unit) {
         delay(600)
         playFlashVisible = false
     }
+    // Pinch zoom and pan of the picture only; reset whenever a new video starts.
+    var zoom by remember { mutableFloatStateOf(1f) }
+    var pan by remember { mutableStateOf(Offset.Zero) }
+    var zoomVisible by remember { mutableStateOf(false) }
+    var zoomSerial by remember { mutableIntStateOf(0) }
+    LaunchedEffect(zoomSerial) {
+        if (!zoomVisible) return@LaunchedEffect
+        delay(700)
+        zoomVisible = false
+    }
+    LaunchedEffect(state.mediaUri) {
+        zoom = 1f
+        pan = Offset.Zero
+    }
+    var videoBoxSize by remember { mutableStateOf(IntSize.Zero) }
+    // Volume above the system maximum: a LoudnessEnhancer on the player's session, and the
+    // boost fraction (0..1) kept across swipes. Held here so lock and PiP don't drop the boost.
+    val boostEnhancer = remember { arrayOf<LoudnessEnhancer?>(null) }
+    val boostExtra = remember { floatArrayOf(0f) }
+    DisposableEffect(state.audioSessionId) {
+        onDispose {
+            boostEnhancer[0]?.release()
+            boostEnhancer[0] = null
+        }
+    }
+    val haptics = LocalHapticFeedback.current
 
     val configuration = LocalConfiguration.current
     val landscape = configuration.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE
@@ -232,9 +311,10 @@ fun PlayerScreen(onBack: () -> Unit) {
     LaunchedEffect(state.aspect) {
         engine.host.setAspectMode(state.aspect)
     }
-    LaunchedEffect(controlsVisible, state.playing, sheet, interaction, locked, scrubbing) {
-        if (controlsVisible && state.playing && sheet == PlayerSheet.None && !locked && !scrubbing) {
-            delay(3_000)
+    LaunchedEffect(controlsVisible, state.playing, sheet, interaction, locked, scrubbing, prefs.keepControlsVisible, touchExploration, inputMode, controlsFocused, dockFocused) {
+        if (controlsVisible && state.playing && sheet == PlayerSheet.None && !locked && !scrubbing &&
+            !prefs.keepControlsVisible && !touchExploration && inputMode != InputMode.Keyboard && !controlsFocused && !dockFocused) {
+            delay(accessibility?.calculateRecommendedTimeoutMillis(3_000L, containsIcons = true, containsText = true, containsControls = true) ?: 3_000L)
             controlsVisible = false
         }
     }
@@ -289,13 +369,9 @@ fun PlayerScreen(onBack: () -> Unit) {
     val entryOrientation = remember {
         context.findActivity()?.requestedOrientation ?: ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
     }
-    DisposableEffect(orientation) {
+    DisposableEffect(orientation, state.videoWidth, state.videoHeight) {
         val activity = context.findActivity()
-        val applied = when (orientation) {
-            OrientationLock.LANDSCAPE -> ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
-            OrientationLock.PORTRAIT -> ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
-            OrientationLock.SENSOR -> ActivityInfo.SCREEN_ORIENTATION_SENSOR
-        }
+        val applied = resolveOrientation(orientation, state.videoWidth, state.videoHeight)
         activity?.requestedOrientation = applied
         onDispose {
             // Only undo our own lock; a newer player may already have set its own.
@@ -325,6 +401,7 @@ fun PlayerScreen(onBack: () -> Unit) {
     }
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
+            if (!engineState.value.ownsPlayback()) return@LifecycleEventObserver
             when (event) {
                 Lifecycle.Event.ON_START -> {
                     ActivePlayback.backgroundWanted = false
@@ -378,7 +455,7 @@ fun PlayerScreen(onBack: () -> Unit) {
     BackHandler(enabled = guideVisible) { dismissGuide() }
 
     BackHandler(enabled = sheet != PlayerSheet.None) {
-        sheet = if (sheet in MoreChildren) PlayerSheet.More else PlayerSheet.None
+        sheet = parentSheet(sheet) ?: PlayerSheet.None
     }
 
     val shownPosition = if (scrubbing) scrubMs else state.positionMs
@@ -402,10 +479,14 @@ fun PlayerScreen(onBack: () -> Unit) {
         Box(modifier = Modifier.fillMaxSize()) {
             Box(
                 modifier = Modifier
-                    .fillMaxSize(),
+                    .fillMaxSize()
+                    .clipToBounds()
+                    .onSizeChanged { videoBoxSize = it },
             ) {
         AndroidView(
-            modifier = Modifier.fillMaxSize(),
+            // GL output letterboxes inside a full-screen surface; direct decoder output
+            // fills its surface, so the surface itself takes the aspect placement.
+            modifier = if (stats.gpu) Modifier.fillMaxSize() else Modifier.directPlacement(state.videoWidth, state.videoHeight, state.aspect),
             factory = { viewContext ->
                 SurfaceView(viewContext).apply {
                     holder.addCallback(object : SurfaceHolder.Callback {
@@ -430,9 +511,24 @@ fun PlayerScreen(onBack: () -> Unit) {
                 }
             },
             onRelease = { engine.attachDisplay(null) },
+            // Zoom and pan move the surface view itself: its hardware layer follows the View matrix.
+            update = { view ->
+                view.scaleX = zoom
+                view.scaleY = zoom
+                view.translationX = pan.x
+                view.translationY = pan.y
+            },
+        )
+        // Lift cues above the bottom controls while they're visible so they never sit under the dock.
+        val density = LocalDensity.current
+        val subtitleLiftTarget = if (showControls && state.hasMedia) with(density) { dockHeightPx.toDp() } else 0.dp
+        val subtitleLift by animateDpAsState(
+            targetValue = subtitleLiftTarget,
+            animationSpec = tween(if (prefs.reducePlayerMotion) 0 else 180),
+            label = "subtitleLift",
         )
         AndroidView(
-            modifier = Modifier.fillMaxSize(),
+            modifier = Modifier.fillMaxSize().padding(bottom = subtitleLift),
             factory = { viewContext ->
                 SubtitleView(viewContext).apply {
                     setUserDefaultStyle()
@@ -444,7 +540,14 @@ fun PlayerScreen(onBack: () -> Unit) {
             },
             update = { view ->
                 view.setCues(state.cues)
-                applySubtitleStyle(view, prefs.subtitleScale, prefs.subtitleBackground, prefs.subtitlePosition)
+                applySubtitleStyle(
+                    view,
+                    prefs.subtitleScale,
+                    prefs.subtitleTextColor,
+                    prefs.subtitleBackgroundColor,
+                    prefs.subtitleEdge,
+                    prefs.subtitlePosition,
+                )
             },
         )
 
@@ -490,6 +593,30 @@ fun PlayerScreen(onBack: () -> Unit) {
                         durationMs = state.durationMs,
                         positionMs = state.positionMs,
                         speed = state.speed,
+                        zoomed = zoom != 1f,
+                        audioSessionId = state.audioSessionId,
+                        boostEnhancer = boostEnhancer,
+                        boostExtra = boostExtra,
+                        onZoom = { scaleDelta, panDelta ->
+                            zoom = (zoom * scaleDelta).coerceIn(1f, 4f)
+                            // Keep the picture on screen: pan can move it at most half of the overscan.
+                            val limX = videoBoxSize.width * (zoom - 1f) / 2f
+                            val limY = videoBoxSize.height * (zoom - 1f) / 2f
+                            pan = if (zoom <= 1f) {
+                                Offset.Zero
+                            } else {
+                                Offset(
+                                    (pan.x + panDelta.x).coerceIn(-limX, limX),
+                                    (pan.y + panDelta.y).coerceIn(-limY, limY),
+                                )
+                            }
+                            zoomVisible = true
+                            zoomSerial++
+                        },
+                        onZoomReset = {
+                            zoom = 1f
+                            pan = Offset.Zero
+                        },
                         onToggleControls = {
                             tapArmed = true
                             tapToken++
@@ -583,11 +710,44 @@ fun PlayerScreen(onBack: () -> Unit) {
                     .padding(top = if (showControls) 64.dp else Space.xl),
             )
         }
+        if (zoomVisible && !inPip) {
+            BoostPill(
+                text = "${(zoom * 100).roundToInt()}%",
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .windowInsetsPadding(WindowInsets.safeDrawing)
+                    .padding(top = if (showControls) 64.dp else Space.xl),
+            )
+        }
         if (levelVisible && !inPip) {
             LevelMeter(
                 brightness = levelBrightness,
                 fraction = levelFraction,
                 modifier = Modifier.align(if (levelBrightness) Alignment.CenterStart else Alignment.CenterEnd),
+            )
+        }
+        if (state.bookmarkRecoveryWarning && showControls && !inPip && !locked) {
+            Text(
+                text = stringResource(R.string.player_bookmark_recovery),
+                color = OnVideo.content,
+                modifier = Modifier.align(Alignment.TopCenter)
+                    .windowInsetsPadding(WindowInsets.safeDrawing)
+                    .padding(top = 64.dp, start = Space.l, end = Space.l)
+                    .background(OnVideo.pill, GrokShapes.card)
+                    .padding(Space.s),
+            )
+        }
+        // Only when interpolation is downgraded (thermal, speed, HDR...); a matching pair is noise.
+        if (showControls && state.hasMedia && !prefs.showHud && !inPip && !locked && stats.mode != stats.effectiveMode) {
+            Text(
+                text = stringResource(R.string.player_interp_summary, interpolationLabel(stats.mode), interpolationLabel(stats.effectiveMode)) +
+                    (stats.fallbackReason?.let { " · ${fallbackLabel(it)}" } ?: ""),
+                color = OnVideo.content,
+                modifier = Modifier.align(Alignment.BottomCenter)
+                    .windowInsetsPadding(WindowInsets.safeDrawing)
+                    .padding(bottom = if (landscape) 112.dp else 164.dp, start = Space.l, end = Space.l)
+                    .background(OnVideo.pill, GrokShapes.card)
+                    .padding(Space.s),
             )
         }
         if (prefs.showHud && !inPip && !locked) {
@@ -602,15 +762,22 @@ fun PlayerScreen(onBack: () -> Unit) {
         }
         AnimatedVisibility(
             visible = showControls,
-            enter = fadeIn(tween(180)) + slideInVertically(tween(200)) { -it / 3 },
-            exit = fadeOut(tween(160)) + slideOutVertically(tween(180)) { -it / 3 },
-            modifier = Modifier.align(Alignment.TopCenter),
+            enter = fadeIn(tween(if (prefs.reducePlayerMotion) 0 else 180)) + slideInVertically(tween(if (prefs.reducePlayerMotion) 0 else 200)) { -it / 3 },
+            exit = fadeOut(tween(if (prefs.reducePlayerMotion) 0 else 160)) + slideOutVertically(tween(if (prefs.reducePlayerMotion) 0 else 180)) { -it / 3 },
+            modifier = Modifier.align(Alignment.TopCenter).onFocusChanged { controlsFocused = it.hasFocus },
         ) {
             PlayerTopBar(
                 title = displayTitle(title),
+                quality = resolutionLabel(state.videoWidth, state.videoHeight)?.let { res ->
+                    if (stats.contentFps > 1f) "$res · ${stats.contentFps.roundToInt()}fps" else res
+                },
+                onQuality = { scope.launch { preferences.update { it.copy(showHud = !it.showHud) } } },
                 onBack = onBack,
-                onTracks = {
-                    sheet = PlayerSheet.Tracks
+                onRotate = {
+                    // Flip to the other orientation and hold it (MX/VLC rotate button).
+                    val next = if (landscape) OrientationLock.PORTRAIT else OrientationLock.LANDSCAPE
+                    orientationOverride = next
+                    Toast.makeText(context, orientationToast(context, next), Toast.LENGTH_SHORT).show()
                     interaction++
                 },
                 onMore = {
@@ -647,8 +814,8 @@ fun PlayerScreen(onBack: () -> Unit) {
             )
             AnimatedVisibility(
                 visible = unlockVisible,
-                enter = fadeIn(tween(Motion.ENTER_MS)),
-                exit = fadeOut(tween(Motion.EXIT_MS)),
+                enter = fadeIn(tween(if (prefs.reducePlayerMotion) 0 else Motion.ENTER_MS)),
+                exit = fadeOut(tween(if (prefs.reducePlayerMotion) 0 else Motion.EXIT_MS)),
                 modifier = Modifier
                     .align(Alignment.BottomStart)
                     .windowInsetsPadding(WindowInsets.safeDrawing)
@@ -704,15 +871,21 @@ fun PlayerScreen(onBack: () -> Unit) {
             }
             AnimatedVisibility(
                 visible = showControls && state.hasMedia,
-                enter = fadeIn(tween(180)) + slideInVertically(tween(200)) { it / 3 },
-                exit = fadeOut(tween(160)) + slideOutVertically(tween(180)) { it / 3 },
-                modifier = Modifier.align(Alignment.BottomCenter),
+                enter = fadeIn(tween(if (prefs.reducePlayerMotion) 0 else 180)) + slideInVertically(tween(if (prefs.reducePlayerMotion) 0 else 200)) { it / 3 },
+                exit = fadeOut(tween(if (prefs.reducePlayerMotion) 0 else 160)) + slideOutVertically(tween(if (prefs.reducePlayerMotion) 0 else 180)) { it / 3 },
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .onFocusChanged { dockFocused = it.hasFocus }
+                    .onSizeChanged { dockHeightPx = it.height },
             ) {
+                val dockSeekSeconds = prefs.doubleTapSeekSec.coerceIn(5, 60)
+                val dockActivity = context.findActivity() as? com.grokplayer.MainActivity
                 PlaybackDock(
                     state = state,
                     shownPosition = shownPosition,
                     landscape = landscape,
                     interpolationMode = prefs.interpolationMode,
+                    seekSeconds = dockSeekSeconds,
                     actions = DockActions(
                         onToggle = {
                             if (state.ended) {
@@ -731,13 +904,17 @@ fun PlayerScreen(onBack: () -> Unit) {
                             engine.next()
                             interaction++
                         },
-                        onLock = { locked = true },
-                        onRotate = {
-                            // Flip to the other orientation and hold it (MX/VLC rotate button).
-                            val next = if (landscape) OrientationLock.PORTRAIT else OrientationLock.LANDSCAPE
-                            orientationOverride = next
-                            Toast.makeText(context, orientationToast(context, next), Toast.LENGTH_SHORT).show()
+                        onSeekBack = {
+                            engine.seekBy(-dockSeekSeconds * 1000L)
                             interaction++
+                        },
+                        onSeekForward = {
+                            engine.seekBy(dockSeekSeconds * 1000L)
+                            interaction++
+                        },
+                        onLock = {
+                            locked = true
+                            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
                         },
                         onScrub = { fraction ->
                             val duration = state.durationMs
@@ -758,9 +935,18 @@ fun PlayerScreen(onBack: () -> Unit) {
                             scrubbing = false
                             interaction++
                         },
+                        onTracks = {
+                            sheet = PlayerSheet.Tracks
+                            interaction++
+                        },
                         onInterpolation = {
                             sheet = PlayerSheet.Interpolation
                             interaction++
+                        },
+                        onPip = if (dockActivity?.canEnterPip == true) {
+                            { dockActivity.enterPipNow() }
+                        } else {
+                            null
                         },
                         onSpeed = {
                             sheet = PlayerSheet.Speed
@@ -778,8 +964,8 @@ fun PlayerScreen(onBack: () -> Unit) {
         if (sheetOpen) lastSheet[0] = sheet
         AnimatedVisibility(
             visible = sheetOpen,
-            enter = fadeIn(tween(Motion.ENTER_MS)),
-            exit = fadeOut(tween(Motion.EXIT_MS)),
+            enter = fadeIn(tween(if (prefs.reducePlayerMotion) 0 else Motion.ENTER_MS)),
+            exit = fadeOut(tween(if (prefs.reducePlayerMotion) 0 else Motion.EXIT_MS)),
         ) {
             val shown = lastSheet[0]
             val activity = context.findActivity() as? com.grokplayer.MainActivity
@@ -796,18 +982,47 @@ fun PlayerScreen(onBack: () -> Unit) {
                     repeatMode = state.repeatMode,
                     orientation = orientation,
                     canPip = activity?.canEnterPip == true,
+                    decoder = prefs.decoder,
+                    backgroundPlay = prefs.backgroundPlay,
                 ),
                 moreActions = MoreActions(
                     onToggleInfo = {
                         scope.launch { preferences.update { it.copy(showHud = !prefs.showHud) } }
                     },
                     onOpen = { sheet = it },
+                    onCycleDecoder = {
+                        scope.launch {
+                            preferences.update {
+                                it.copy(
+                                    decoder = when (it.decoder) {
+                                        DecoderPreference.AUTO -> DecoderPreference.HARDWARE
+                                        DecoderPreference.HARDWARE -> DecoderPreference.SOFTWARE
+                                        DecoderPreference.SOFTWARE -> DecoderPreference.AUTO
+                                    },
+                                )
+                            }
+                        }
+                    },
+                    onToggleBackground = {
+                        scope.launch { preferences.update { it.copy(backgroundPlay = !it.backgroundPlay) } }
+                    },
+                    onScreenshot = {
+                        sheet = PlayerSheet.None
+                        engine.saveScreenshot(context) { ok ->
+                            Toast.makeText(
+                                context,
+                                if (ok) R.string.player_screenshot_saved else R.string.player_screenshot_failed,
+                                Toast.LENGTH_SHORT,
+                            ).show()
+                        }
+                    },
                     onCycleRepeat = { engine.cycleRepeat() },
                     onCycleOrientation = {
                         val next = when (orientation) {
                             OrientationLock.SENSOR -> OrientationLock.LANDSCAPE
                             OrientationLock.LANDSCAPE -> OrientationLock.PORTRAIT
-                            OrientationLock.PORTRAIT -> OrientationLock.SENSOR
+                            OrientationLock.PORTRAIT -> OrientationLock.VIDEO
+                            OrientationLock.VIDEO -> OrientationLock.SENSOR
                         }
                         orientationOverride = next
                     },
@@ -823,14 +1038,14 @@ fun PlayerScreen(onBack: () -> Unit) {
                 landscape = landscape,
                 modifier = Modifier.animateEnterExit(
                     enter = if (landscape) {
-                        slideInHorizontally(tween(Motion.PANEL_MS)) { it }
+                        slideInHorizontally(tween(if (prefs.reducePlayerMotion) 0 else Motion.PANEL_MS)) { it }
                     } else {
-                        slideInVertically(tween(Motion.PANEL_MS)) { it }
+                        slideInVertically(tween(if (prefs.reducePlayerMotion) 0 else Motion.PANEL_MS)) { it }
                     },
                     exit = if (landscape) {
-                        slideOutHorizontally(tween(Motion.PANEL_MS)) { it }
+                        slideOutHorizontally(tween(if (prefs.reducePlayerMotion) 0 else Motion.PANEL_MS)) { it }
                     } else {
-                        slideOutVertically(tween(Motion.PANEL_MS)) { it }
+                        slideOutVertically(tween(if (prefs.reducePlayerMotion) 0 else Motion.PANEL_MS)) { it }
                     },
                 ),
                 onPickInterpolation = { mode ->
@@ -839,16 +1054,22 @@ fun PlayerScreen(onBack: () -> Unit) {
                     sheet = PlayerSheet.None
                 },
                 onDismiss = { sheet = PlayerSheet.None },
-                // Sub-panels opened from the More grid get a back arrow to the grid.
-                onBackToMore = if (shown in MoreChildren) {
-                    { sheet = PlayerSheet.More }
-                } else {
-                    null
-                },
+                // Sub-panels get a back arrow to the panel they were opened from.
+                onBack = parentSheet(shown)?.let { parent -> { sheet = parent } },
+                onOpenSubtitleStyle = { sheet = PlayerSheet.SubtitleStyle },
+                prefs = prefs,
+                onUpdatePrefs = { change -> scope.launch { preferences.update(change) } },
                 onPickSubtitle = {
                     subtitleLauncher.launch(
                         arrayOf("text/*", "application/x-subrip", "application/octet-stream"),
                     )
+                },
+                queueItems = queue.items,
+                queueIndex = engine.player.currentMediaItemIndex,
+                onPickQueue = { index ->
+                    engine.player.seekToDefaultPosition(index)
+                    engine.player.play()
+                    sheet = PlayerSheet.None
                 },
             )
         }
@@ -869,6 +1090,12 @@ internal fun Modifier.videoGestures(
     durationMs: Long,
     positionMs: Long,
     speed: Float,
+    zoomed: Boolean,
+    boostEnhancer: Array<LoudnessEnhancer?>,
+    boostExtra: FloatArray,
+    audioSessionId: Int,
+    onZoom: (scaleDelta: Float, panDelta: Offset) -> Unit,
+    onZoomReset: () -> Unit,
     onToggleControls: () -> Unit,
     onCancelTap: () -> Unit,
     onScrubStart: (Long) -> Unit,
@@ -895,6 +1122,11 @@ internal fun Modifier.videoGestures(
     val boostState = rememberUpdatedState(onBoostChanged)
     val levelState = rememberUpdatedState(onLevel)
     val levelEndState = rememberUpdatedState(onLevelEnd)
+    val zoomedState = rememberUpdatedState(zoomed)
+    val zoomState = rememberUpdatedState(onZoom)
+    val zoomResetState = rememberUpdatedState(onZoomReset)
+    val sessionState = rememberUpdatedState(audioSessionId)
+    val haptics = LocalHapticFeedback.current
     val activity = LocalContext.current.findActivity()
     val audio = LocalContext.current.getSystemService(AudioManager::class.java)
     return pointerInput(Unit) {
@@ -923,6 +1155,10 @@ internal fun Modifier.videoGestures(
                 var brightNow = brightBase
                 val volumeMax = (audio?.getStreamMaxVolume(AudioManager.STREAM_MUSIC) ?: 1).coerceAtLeast(1)
                 val volumeBase = audio?.getStreamVolume(AudioManager.STREAM_MUSIC) ?: 0
+                // A boost only exists while the system volume sits at its maximum.
+                val volumeStart = volumeBase + (if (volumeBase >= volumeMax) boostExtra[0] * volumeMax else 0f)
+                var pinchDistance = 0f
+                var pinchCentroid = Offset.Zero
                 var dragX = 0f
                 var released = false
                 while (!released) {
@@ -935,10 +1171,28 @@ internal fun Modifier.videoGestures(
                     }
                     if (event == null) {
                         boosted = true
+                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
                         val fast = prefsState.value.longPressSpeed
                         engineState.value.setSpeed(fast)
                         engineState.value.host.setPlaybackSpeed(fast)
                         boostState.value(true)
+                        continue
+                    }
+                    // Two fingers: pinch to zoom and pan. Taps and long press never fire after this.
+                    val pressed = event.changes.filter { it.pressed }
+                    if ((mode == 0 || mode == 4) && !boosted && pressed.size >= 2) {
+                        val a = pressed[0].position
+                        val b = pressed[1].position
+                        val distance = (b - a).getDistance()
+                        val centroid = (a + b) / 2f
+                        if (mode != 4) {
+                            mode = 4
+                        } else if (pinchDistance > 0f && distance > 0f) {
+                            zoomState.value(distance / pinchDistance, centroid - pinchCentroid)
+                        }
+                        pinchDistance = distance
+                        pinchCentroid = centroid
+                        event.changes.forEach { it.consume() }
                         continue
                     }
                     val change = event.changes.firstOrNull { it.id == pointerId }
@@ -949,7 +1203,10 @@ internal fun Modifier.videoGestures(
                     dragX = dx
                     if (mode == 0 && !boosted && (abs(dx) > slop || abs(dy) > slop)) {
                         mode = if (abs(dx) >= abs(dy)) 1 else if (origin.x < width / 2f) 2 else 3
-                        if (mode == 1) scrubStartState.value(pos0)
+                        if (mode == 1) {
+                            scrubStartState.value(pos0)
+                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        }
                         if (mode == 2) {
                             val current = activity?.window?.attributes?.screenBrightness ?: -1f
                             brightBase = if (current >= 0f) current else brightBase
@@ -971,12 +1228,29 @@ internal fun Modifier.videoGestures(
                         3 -> {
                             change.consume()
                             val steps = ((-dy / height) * volumeMax).roundToInt()
-                            val target = (volumeBase + steps).coerceIn(0, volumeMax)
+                            val raw = volumeStart + steps
+                            val target = raw.coerceIn(0f, volumeMax.toFloat()).roundToInt()
+                            // Past the system maximum, the extra (up to +100%) comes from LoudnessEnhancer.
+                            val extra = ((raw - volumeMax) / volumeMax).coerceIn(0f, 1f)
+                            boostExtra[0] = extra
                             try {
                                 audio?.setStreamVolume(AudioManager.STREAM_MUSIC, target, 0)
                             } catch (_: RuntimeException) {
                             }
-                            levelState.value(false, target.toFloat() / volumeMax.toFloat())
+                            val gain = (extra * 1000f).roundToInt()
+                            if (gain > 0 && boostEnhancer[0] == null && sessionState.value != 0) {
+                                boostEnhancer[0] = try {
+                                    LoudnessEnhancer(sessionState.value)
+                                } catch (_: RuntimeException) {
+                                    null
+                                }
+                            }
+                            try {
+                                boostEnhancer[0]?.setTargetGain(gain)
+                                boostEnhancer[0]?.setEnabled(gain > 0)
+                            } catch (_: RuntimeException) {
+                            }
+                            levelState.value(false, (target + extra * volumeMax) / volumeMax)
                         }
                     }
                     if (!change.pressed) {
@@ -994,6 +1268,7 @@ internal fun Modifier.videoGestures(
                     mode == 1 -> scrubEndState.value(seekTarget(pos0, dur0, dragX, width))
                     mode == 2 -> levelEndState.value(true, brightNow)
                     mode == 3 -> levelEndState.value(false, 0f)
+                    mode == 4 -> Unit
                     else -> {
                         val now = SystemClock.uptimeMillis()
                         val third = width / 3f
@@ -1007,6 +1282,7 @@ internal fun Modifier.videoGestures(
                             // Within a seek streak every single tap on the same side seeks again.
                             cancelTapState.value()
                             engineState.value.seekBy(side * seconds * 1000L)
+                            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
                             doubleState.value(side > 0, seconds)
                             streakUntil = now + SEEK_STREAK_MS
                             lastTapAt = 0L
@@ -1014,9 +1290,14 @@ internal fun Modifier.videoGestures(
                             cancelTapState.value()
                             if (side != 0) {
                                 engineState.value.seekBy(side * seconds * 1000L)
+                                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
                                 doubleState.value(side > 0, seconds)
                                 streakSide = side
                                 streakUntil = now + SEEK_STREAK_MS
+                            } else if (zoomedState.value) {
+                                // Center third: double tap resets a zoom first.
+                                zoomResetState.value()
+                                streakSide = 0
                             } else {
                                 // Center third: double tap toggles play / pause.
                                 engineState.value.togglePlay()
@@ -1071,27 +1352,35 @@ internal fun startPlaybackService(context: Context): Boolean = try {
 internal val SubtitleBottomFractions = floatArrayOf(0.05f, 0.12f, 0.2f)
 
 /**
- * Size scales on top of the user's system caption scale; the box style swaps the
- * system caption look for white text on a translucent black box.
+ * Size scales on top of the user's system caption scale. Text color, background box and
+ * edge style come from the user's prefs and replace the system caption look.
  */
-internal fun applySubtitleStyle(view: SubtitleView, scale: Float, box: Boolean, position: Int) {
+internal fun applySubtitleStyle(
+    view: SubtitleView,
+    scale: Float,
+    textColor: Int,
+    backgroundColor: Int,
+    edge: Int,
+    position: Int,
+) {
     val captioning = view.context.getSystemService(android.view.accessibility.CaptioningManager::class.java)
     val systemScale = if (captioning?.isEnabled == true) captioning.fontScale else 1f
     view.setFractionalTextSize(SubtitleView.DEFAULT_TEXT_SIZE_FRACTION * systemScale * scale.coerceIn(0.5f, 2.5f))
-    if (box) {
-        view.setStyle(
-            CaptionStyleCompat(
-                android.graphics.Color.WHITE,
-                0xB3000000.toInt(),
-                android.graphics.Color.TRANSPARENT,
-                CaptionStyleCompat.EDGE_TYPE_NONE,
-                android.graphics.Color.BLACK,
-                null,
-            ),
-        )
-    } else {
-        view.setUserDefaultStyle()
+    val edgeType = when (edge) {
+        1 -> CaptionStyleCompat.EDGE_TYPE_OUTLINE
+        2 -> CaptionStyleCompat.EDGE_TYPE_DROP_SHADOW
+        else -> CaptionStyleCompat.EDGE_TYPE_NONE
     }
+    view.setStyle(
+        CaptionStyleCompat(
+            textColor,
+            backgroundColor,
+            android.graphics.Color.TRANSPARENT,
+            edgeType,
+            android.graphics.Color.BLACK,
+            null,
+        ),
+    )
     view.setBottomPaddingFraction(SubtitleBottomFractions[position.coerceIn(0, 2)])
 }
 
@@ -1129,5 +1418,18 @@ internal fun formatSpeed(speed: Float): String {
         asInt.toString()
     } else {
         String.format(java.util.Locale.US, "%.2f", rounded).trimEnd('0').trimEnd('.')
+    }
+}
+
+/** Lays the surface out as the whole (possibly cropped) frame for [AspectLayout] placement. */
+private fun Modifier.directPlacement(videoW: Int, videoH: Int, aspect: AspectMode) = layout { measurable, constraints ->
+    val viewW = constraints.maxWidth
+    val viewH = constraints.maxHeight
+    val p = AspectLayout.place(viewW, viewH, videoW, videoH, aspect)
+    val fullW = (p.viewportW / (p.cropU1 - p.cropU0)).roundToInt().coerceAtLeast(1)
+    val fullH = (p.viewportH / (p.cropV1 - p.cropV0)).roundToInt().coerceAtLeast(1)
+    val placeable = measurable.measure(Constraints.fixed(fullW, fullH))
+    layout(viewW, viewH) {
+        placeable.place(p.viewportX - (p.cropU0 * fullW).roundToInt(), p.viewportY - (p.cropV0 * fullH).roundToInt())
     }
 }

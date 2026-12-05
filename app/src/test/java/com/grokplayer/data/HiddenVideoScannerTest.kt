@@ -47,4 +47,18 @@ class HiddenVideoScannerTest {
 
         assertEquals(setOf("Android/media/com.whatsapp/.Statuses/g.mp4"), found())
     }
+    @Test
+    fun cancelledWalkStopsBetweenFiles() {
+        repeat(100) { touch(".hidden/$it.mp4") }
+        var checks = 0
+        try {
+            findHiddenVideos(tmp.root, checkActive = {
+                if (++checks == 8) throw kotlinx.coroutines.CancellationException("toggle off")
+            })
+            org.junit.Assert.fail("Cancelled scan must not complete")
+        } catch (_: kotlinx.coroutines.CancellationException) {
+            assertEquals(8, checks)
+        }
+    }
+
 }

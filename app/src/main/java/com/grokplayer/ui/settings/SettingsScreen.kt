@@ -70,6 +70,11 @@ import com.grokplayer.domain.InterpolationMode
 import com.grokplayer.domain.OrientationLock
 import com.grokplayer.domain.UserPrefs
 import com.grokplayer.ui.LocalUserPreferences
+import com.grokplayer.ui.SubtitleBackgrounds
+import com.grokplayer.ui.SubtitleEdges
+import com.grokplayer.ui.SubtitlePositions
+import com.grokplayer.ui.SubtitleScales
+import com.grokplayer.ui.SubtitleTextColors
 import com.grokplayer.ui.components.GrokChoiceChip
 import com.grokplayer.ui.theme.Accent
 import com.grokplayer.ui.theme.DynamicColorSupported
@@ -131,10 +136,10 @@ private fun SubtitleSection(
         OptionGroup(
             title = stringResource(R.string.settings_subtitle_size),
             subtitle = null,
-            options = listOf(0.75f, 1f, 1.25f, 1.5f, 2f).map { scale ->
+            options = SubtitleScales.map { scale ->
                 scale to stringResource(R.string.settings_percent_value, (scale * 100).roundToInt())
             },
-            selected = listOf(0.75f, 1f, 1.25f, 1.5f, 2f).minByOrNull { abs(it - prefs.subtitleScale) } ?: 1f,
+            selected = SubtitleScales.minByOrNull { abs(it - prefs.subtitleScale) } ?: 1f,
             onSelect = { scale ->
                 scope.launch { preferences.update { it.copy(subtitleScale = scale) } }
             },
@@ -143,23 +148,43 @@ private fun SubtitleSection(
         OptionGroup(
             title = stringResource(R.string.settings_subtitle_position),
             subtitle = null,
-            options = listOf(
-                0 to stringResource(R.string.settings_subtitle_position_low),
-                1 to stringResource(R.string.settings_subtitle_position_mid),
-                2 to stringResource(R.string.settings_subtitle_position_high),
-            ),
+            options = SubtitlePositions.map { (position, label) -> position to stringResource(label) },
             selected = prefs.subtitlePosition.coerceIn(0, 2),
             onSelect = { position ->
                 scope.launch { preferences.update { it.copy(subtitlePosition = position) } }
             },
         )
         SettingsDivider()
-        SwitchRow(
+        val textColors = SubtitleTextColors.map { (color, label) -> color to stringResource(label) }
+        OptionGroup(
+            title = stringResource(R.string.settings_subtitle_text_color),
+            subtitle = null,
+            options = textColors,
+            selected = textColors.firstOrNull { it.first == prefs.subtitleTextColor }?.first ?: textColors.first().first,
+            onSelect = { color ->
+                scope.launch { preferences.update { it.copy(subtitleTextColor = color) } }
+            },
+        )
+        SettingsDivider()
+        val backgrounds = SubtitleBackgrounds.map { (color, label) -> color to stringResource(label) }
+        OptionGroup(
             title = stringResource(R.string.settings_subtitle_background),
-            summary = stringResource(R.string.settings_subtitle_background_summary),
-            checked = prefs.subtitleBackground,
-            onCheckedChange = { checked ->
-                scope.launch { preferences.update { it.copy(subtitleBackground = checked) } }
+            subtitle = null,
+            options = backgrounds,
+            selected = backgrounds.firstOrNull { it.first == prefs.subtitleBackgroundColor }?.first ?: backgrounds.first().first,
+            onSelect = { color ->
+                scope.launch { preferences.update { it.copy(subtitleBackgroundColor = color) } }
+            },
+        )
+        SettingsDivider()
+        val edges = SubtitleEdges.map { (edge, label) -> edge to stringResource(label) }
+        OptionGroup(
+            title = stringResource(R.string.settings_subtitle_edge),
+            subtitle = null,
+            options = edges,
+            selected = edges.firstOrNull { it.first == prefs.subtitleEdge }?.first ?: edges.first().first,
+            onSelect = { edge ->
+                scope.launch { preferences.update { it.copy(subtitleEdge = edge) } }
             },
         )
     }
@@ -251,6 +276,27 @@ private fun PlaybackSection(
         )
         SettingsDivider()
         SwitchRow(
+            title = stringResource(R.string.settings_reduce_player_motion),
+            summary = stringResource(R.string.settings_reduce_player_motion_summary),
+            checked = prefs.reducePlayerMotion,
+            onCheckedChange = { checked -> scope.launch { preferences.update { it.copy(reducePlayerMotion = checked) } } },
+        )
+        SettingsDivider()
+        SwitchRow(
+            title = stringResource(R.string.settings_protect_titles),
+            summary = stringResource(R.string.settings_protect_titles_summary),
+            checked = prefs.protectMediaTitles,
+            onCheckedChange = { checked -> scope.launch { preferences.update { it.copy(protectMediaTitles = checked) } } },
+        )
+        SettingsDivider()
+        SwitchRow(
+            title = stringResource(R.string.settings_pin_controls),
+            summary = stringResource(R.string.settings_pin_controls_summary),
+            checked = prefs.keepControlsVisible,
+            onCheckedChange = { checked -> scope.launch { preferences.update { it.copy(keepControlsVisible = checked) } } },
+        )
+        SettingsDivider()
+        SwitchRow(
             title = stringResource(R.string.settings_resume),
             summary = stringResource(R.string.settings_resume_summary),
             checked = prefs.resumeEnabled,
@@ -339,6 +385,7 @@ private fun DisplaySection(
                 OrientationLock.SENSOR to stringResource(R.string.settings_orientation_sensor),
                 OrientationLock.LANDSCAPE to stringResource(R.string.settings_orientation_landscape),
                 OrientationLock.PORTRAIT to stringResource(R.string.settings_orientation_portrait),
+                OrientationLock.VIDEO to stringResource(R.string.settings_orientation_video),
             ),
             selected = prefs.orientation,
             onSelect = { orientation ->
@@ -662,3 +709,4 @@ private fun snapToStep(value: Float, min: Float, max: Float, step: Float): Float
     val index = ((value - min) / step).roundToInt()
     return (min + index * step).coerceIn(min, max)
 }
+

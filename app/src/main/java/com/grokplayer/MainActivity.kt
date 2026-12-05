@@ -16,9 +16,12 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.lifecycle.Lifecycle
 import kotlinx.coroutines.flow.map
 import com.grokplayer.data.createUserPreferences
 import com.grokplayer.data.createVideoRepository
+import com.grokplayer.player.ActivePlayback
+import com.grokplayer.player.PlaybackService
 import com.grokplayer.ui.LocalQueue
 import com.grokplayer.ui.LocalUserPreferences
 import com.grokplayer.ui.LocalVideoRepository
@@ -80,6 +83,13 @@ class MainActivity : ComponentActivity() {
         newConfig: Configuration,
     ) {
         super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
+        // X on the PiP window: onStop already ran while PiP was still true, so the player's
+        // ON_STOP skipped its pause. CREATED (not STARTED) means dismissed, not expanded.
+        if (!isInPictureInPictureMode && lifecycle.currentState == Lifecycle.State.CREATED) {
+            ActivePlayback.backgroundWanted = false
+            ActivePlayback.controls?.pause()
+            if (ActivePlayback.serviceRunning) stopService(Intent(this, PlaybackService::class.java))
+        }
     }
 
     private fun handleViewIntent(intent: Intent?) {

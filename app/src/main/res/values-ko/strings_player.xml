@@ -18,6 +18,7 @@
     <string name="player_subtitles">자막</string>
     <string name="player_subtitles_off">끄기</string>
     <string name="player_load_subtitle">자막 파일 불러오기…</string>
+    <string name="player_subtitle_style">자막 스타일</string>
     <string name="player_equalizer">이퀄라이저</string>
     <string name="player_sleep">취침 예약</string>
     <string name="player_sleep_off">끄기</string>
@@ -89,6 +90,7 @@
     <string name="player_sheet_aspect">화면 비율</string>
     <string name="player_sheet_interpolation">프레임 보간</string>
     <string name="player_sheet_tracks">오디오 및 자막</string>
+    <string name="player_sheet_subtitle_style">자막 스타일</string>
     <string name="player_sheet_equalizer">이퀄라이저</string>
     <string name="player_sheet_sleep">취침 예약</string>
     <string name="player_sheet_ab">구간 반복</string>
@@ -141,4 +143,21 @@
     <string name="player_track_71">7.1채널</string>
     <string name="player_track_lang_unknown">언어 미상</string>
     <string name="player_locked_hint">화면 잠김</string>
+    <string name="player_interp_summary">설정 %1$s · 실제 %2$s</string>
+    <string name="player_bookmark_recovery">손상된 이어보기 기록을 복구용으로 보존했습니다. 앱 데이터를 지우지 마세요. 복구 전에는 새 기록 저장이 제한될 수 있습니다.</string>
+    <string name="player_hud_path">출력</string>
+    <string name="player_hud_path_direct">직접 출력 (시스템 스케일러)</string>
+    <string name="player_hud_path_gpu">GPU 셰이더</string>
+    <string name="player_quality_info">재생 정보 보기</string>
+    <string name="player_sheet_queue">재생목록</string>
+    <string name="player_queue">재생목록</string>
+    <string name="player_queue_empty">재생목록이 비어 있습니다</string>
+    <string name="player_subtitle_delay">자막 지연</string>
+    <string name="player_subtitle_delay_hint">자막이 너무 빨리 나올 때 늦춥니다</string>
+    <string name="player_decoder">디코더</string>
+    <string name="player_background">백그라운드 재생</string>
+    <string name="player_screenshot">스크린샷</string>
+    <string name="player_screenshot_saved">사진/GrokPlayer에 저장했습니다</string>
+    <string name="player_screenshot_failed">스크린샷을 저장하지 못했습니다</string>
 </resources>
+

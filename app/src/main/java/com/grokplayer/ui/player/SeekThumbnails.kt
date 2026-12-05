@@ -4,6 +4,7 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.media.MediaMetadataRetriever
 import android.os.Build
+import android.os.SystemClock
 import androidx.core.graphics.scale
 import androidx.core.net.toUri
 import android.util.LruCache
@@ -53,7 +54,12 @@ internal class SeekThumbnailLoader(context: Context) {
     private var retriever: MediaMetadataRetriever? = null
     private var openedUri: String? = null
     private var failedUri: String? = null
-    private val cache = LruCache<Long, Bitmap>(32)
+    private var retryAfter = 0L
+    @Volatile private var closed = false
+    private data class Key(val uri: String, val position: Long, val size: Int)
+    private val cache = object : LruCache<Key, Bitmap>(8 * 1024 * 1024) {
+        override fun sizeOf(key: Key, value: Bitmap): Int = value.allocationByteCount
+    }
 
     fun supports(uri: String?): Boolean {
         if (uri.isNullOrBlank()) return false
@@ -67,30 +73,36 @@ internal class SeekThumbnailLoader(context: Context) {
      * otherwise the nearest keyframe is returned (fast). Only exact frames are cached.
      */
     suspend fun frameAt(uri: String, positionMs: Long, maxPx: Int, exact: Boolean): Bitmap? = withContext(lane) {
-        if (uri == failedUri) return@withContext null
-        cache.get(positionMs)?.takeIf { openedUri == uri }?.let { return@withContext it }
+        if (closed || (uri == failedUri && SystemClock.elapsedRealtime() < retryAfter)) return@withContext null
+        val size = maxPx.coerceIn(1, 1024)
+        val key = Key(uri, positionMs, size)
+        cache.get(key)?.let { return@withContext it }
         val source = open(uri) ?: return@withContext null
         val timeUs = positionMs.coerceAtLeast(0L) * 1_000L
         val option = if (exact) MediaMetadataRetriever.OPTION_CLOSEST else MediaMetadataRetriever.OPTION_CLOSEST_SYNC
         val frame = try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
-                source.getScaledFrameAtTime(timeUs, option, maxPx, maxPx)
+                source.getScaledFrameAtTime(timeUs, option, size, size)
             } else {
-                source.getFrameAtTime(timeUs, option)?.let { scaleToFit(it, maxPx) }
+                source.getFrameAtTime(timeUs, option)?.let { scaleToFit(it, size) }
             }
         } catch (_: RuntimeException) {
             null
         }
-        if (exact && frame != null) cache.put(positionMs, frame)
+        if (exact && frame != null) {
+            cache.put(key, frame)
+            while (cache.snapshot().size > 32) cache.remove(cache.snapshot().keys.first())
+        }
         frame
     }
 
     /** True when the exact frame for [positionMs] is already cached, so the fast pass can be skipped. */
-    suspend fun hasExact(uri: String, positionMs: Long): Boolean = withContext(lane) {
-        openedUri == uri && cache.get(positionMs) != null
+    suspend fun hasExact(uri: String, positionMs: Long, maxPx: Int): Boolean = withContext(lane) {
+        !closed && cache.get(Key(uri, positionMs, maxPx.coerceIn(1, 1024))) != null
     }
 
     fun close() {
+        closed = true
         scope.launch {
             releaseRetriever()
             cache.evictAll()
@@ -106,11 +118,14 @@ internal class SeekThumbnailLoader(context: Context) {
             created.setDataSource(appContext, uri.toUri())
             retriever = created
             openedUri = uri
+            failedUri = null
+            retryAfter = 0L
             created
         } catch (_: RuntimeException) {
             // IllegalArgumentException / SecurityException (lost URI grant) / unsupported container.
             runCatching { created.release() }
             failedUri = uri
+            retryAfter = SystemClock.elapsedRealtime() + 5_000L
             null
         }
     }
@@ -164,9 +179,10 @@ internal fun rememberSeekThumbnail(uri: String?, positionMs: Long, active: Boole
         // (collectLatest here dropped every result while the finger kept moving.)
         steps.conflate().collect { step ->
             val target = step * THUMB_STEP_MS
-            val exact = loader.hasExact(source, target)
+            val exact = loader.hasExact(source, target, maxPx)
             loader.frameAt(source, target, maxPx, exact = exact)?.let { image = it.asImageBitmap() }
         }
     }
     return if (active && loader.supports(uri)) image else null
 }
+

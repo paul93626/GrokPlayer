@@ -22,6 +22,9 @@ internal fun resolveEffectiveMode(
     return capped
 }
 
+/** Direct-path reason when interpolation is simply off; not a fallback, so never shown. */
+internal const val PASSTHROUGH_REASON = "passthrough"
+
 internal fun resolveFallbackReason(
     requested: InterpolationMode,
     direct: Boolean,
@@ -31,7 +34,7 @@ internal fun resolveFallbackReason(
     computeReason: String?,
     thermalCap: InterpolationMode = InterpolationMode.MOTION,
 ): String? {
-    if (direct) return directReason
+    if (direct) return directReason.takeUnless { it == PASSTHROUGH_REASON }
     if (requested.ordinal > thermalCap.ordinal) return "thermal"
     if (requested == InterpolationMode.MOTION && glStarted && !computeAvailable) {
         return computeReason ?: "no compute"

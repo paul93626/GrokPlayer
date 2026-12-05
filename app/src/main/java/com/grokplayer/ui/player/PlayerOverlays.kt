@@ -64,6 +64,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.grokplayer.R
 import com.grokplayer.ui.theme.AccentSoft
+import com.grokplayer.ui.theme.AccentWarm
 import com.grokplayer.ui.theme.Danger
 import com.grokplayer.ui.theme.GrokShapes
 import com.grokplayer.ui.theme.OnVideo
@@ -234,6 +235,9 @@ internal fun SeekHint(text: String, alignEnd: Boolean) {
 @Composable
 internal fun LevelMeter(brightness: Boolean, fraction: Float, modifier: Modifier) {
     val value = fraction.coerceIn(0f, 1f)
+    // Above 1 is the volume boost past the system maximum: warm tint and a percent over 100.
+    val boosted = fraction > 1f
+    val tint = if (boosted) AccentWarm else OnVideo.content
     Column(
         modifier = modifier
             .windowInsetsPadding(WindowInsets.safeDrawing)
@@ -247,7 +251,7 @@ internal fun LevelMeter(brightness: Boolean, fraction: Float, modifier: Modifier
         Icon(
             imageVector = if (brightness) Icons.Filled.BrightnessHigh else Icons.AutoMirrored.Filled.VolumeUp,
             contentDescription = stringResource(if (brightness) R.string.player_brightness else R.string.player_volume),
-            tint = OnVideo.content,
+            tint = tint,
             modifier = Modifier.size(20.dp),
         )
         Spacer(modifier = Modifier.height(Space.s))
@@ -263,12 +267,12 @@ internal fun LevelMeter(brightness: Boolean, fraction: Float, modifier: Modifier
                 modifier = Modifier
                     .fillMaxWidth()
                     .fillMaxHeight(value)
-                    .background(OnVideo.content),
+                    .background(tint),
             )
         }
         Spacer(modifier = Modifier.height(Space.s))
         Text(
-            text = (value * 100f).roundToInt().toString(),
+            text = if (boosted) "${(fraction * 100f).roundToInt()}%" else (value * 100f).roundToInt().toString(),
             color = OnVideo.content,
             style = MaterialTheme.typography.labelMedium.tabular(),
         )
@@ -389,6 +393,10 @@ internal fun Hud(
             .padding(horizontal = Space.m, vertical = Space.s),
     ) {
         HudLine(stringResource(R.string.player_hud_resolution), resolution)
+        HudLine(
+            stringResource(R.string.player_hud_path),
+            stringResource(if (stats.gpu) R.string.player_hud_path_gpu else R.string.player_hud_path_direct),
+        )
         HudLine(stringResource(R.string.player_hud_video), state.videoMime ?: none)
         HudLine(stringResource(R.string.player_hud_audio), state.audioMime ?: none)
         HudLine(stringResource(R.string.player_hud_speed), stringResource(R.string.player_speed_times, formatSpeed(state.speed)))

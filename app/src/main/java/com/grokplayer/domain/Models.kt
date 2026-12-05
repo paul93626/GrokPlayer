@@ -23,6 +23,8 @@ enum class OrientationLock {
     SENSOR,
     LANDSCAPE,
     PORTRAIT,
+    /** Landscape when the video is wider than tall, portrait otherwise. */
+    VIDEO,
 }
 
 enum class AspectMode {
@@ -46,6 +48,7 @@ data class VideoItem(
     val bucketDisplayName: String,
     val mimeType: String,
     val relativePath: String = "",
+    val storageVolume: String = "external_primary",
 )
 
 data class VideoFolder(
@@ -66,6 +69,9 @@ data class UserPrefs(
     val targetFps: Int = 0,
     val decoder: DecoderPreference = DecoderPreference.AUTO,
     val resumeEnabled: Boolean = true,
+    val protectMediaTitles: Boolean = true,
+    val keepControlsVisible: Boolean = false,
+    val reducePlayerMotion: Boolean = false,
     val backgroundPlay: Boolean = false,
     val doubleTapSeekSec: Int = 10,
     val longPressSpeed: Float = 2f,
@@ -77,8 +83,12 @@ data class UserPrefs(
     val gestureGuideSeen: Boolean = false,
     /** Subtitle text size multiplier on top of the system caption scale. */
     val subtitleScale: Float = 1f,
-    /** Draw subtitles on a translucent box instead of the system caption style. */
-    val subtitleBackground: Boolean = false,
+    /** Subtitle text color (ARGB). */
+    val subtitleTextColor: Int = 0xFFFFFFFF.toInt(),
+    /** Subtitle background box color (ARGB); transparent = no box. */
+    val subtitleBackgroundColor: Int = 0x00000000,
+    /** Subtitle edge style: 0 = none, 1 = outline, 2 = drop shadow. */
+    val subtitleEdge: Int = 1,
     /** 0 = low (default), 1 = middle, 2 = high above the bottom edge. */
     val subtitlePosition: Int = 0,
     /** Android 12+: take accent colors from the wallpaper (Material You). */
@@ -91,3 +101,4 @@ data class UserPrefs(
 interface AudioLatencySink {
     fun setDelayUs(delayUs: Long)
 }
+
