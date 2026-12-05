@@ -4,6 +4,7 @@ on:
     branches: [improve/playback-safety-20261001]
   pull_request:
     branches: [initial-import]
+  workflow_dispatch:
 permissions:
   contents: read
 concurrency:
@@ -44,11 +45,11 @@ jobs:
             "${ANDROID_HOME}/build-tools/36.0.0/aapt" dump badging app/build/outputs/apk/debug/app-debug.apk > debug-apk-manifest.txt
           fi
       - name: Keep debug APK and verification reports
-        if: always()
+        if: always() && github.event_name == 'workflow_dispatch'
         uses: actions/upload-artifact@v4
         with:
           name: grokplayer-debug-checks-${{ github.sha }}
-          retention-days: 7
+          retention-days: 1
           if-no-files-found: warn
           path: |
             app/build/outputs/apk/debug/*.apk
