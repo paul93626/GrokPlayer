@@ -10,7 +10,9 @@ GPU-accelerated frame interpolation for Android video playback. Media3 (ExoPlaye
 
 ### Inspiration
 
-GrokPlayer is a hobby project inspired by MX Player. It is an independent app and is not affiliated with, endorsed by, or connected to MX Player, xAI, or Grok. Those names are trademarks of their respective owners.
+GrokPlayer is a hobby project inspired by MX Player. The foundation was built with Grok, and the app was then finished with other AIs, which is why it is called GrokPlayer.
+
+It is an independent app and is not affiliated with, endorsed by, or connected to MX Player, xAI, or Grok. Those names are trademarks of their respective owners.
 
 ### Features
 
@@ -92,7 +94,9 @@ GPU 프레임 보간을 지원하는 Android 영상 플레이어입니다. 재�
 
 ### 오마주
 
-GrokPlayer는 MX Player를 오마주한 취미 프로젝트입니다. MX Player, xAI, Grok과는 제휴·후원·협력 관계가 없으며, 해당 이름은 각 상표권자의 상표입니다.
+GrokPlayer는 MX Player를 오마주한 취미 프로젝트입니다. 기초는 Grok으로 다지고, 이후 다른 AI로 완성해서 GrokPlayer라는 이름을 붙였습니다.
+
+MX Player, xAI, Grok과는 제휴·후원·협력 관계가 없으며, 해당 이름은 각 상표권자의 상표입니다.
 
 ### 주요 기능
 
