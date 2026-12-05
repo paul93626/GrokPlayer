@@ -78,7 +78,6 @@ app/src/main/java/com/grokplayer/
 - [`APP_REPORT.md`](APP_REPORT.md): features, permissions, threat and risk analysis, quality status
 - [`FIX_REPORT.md`](FIX_REPORT.md): per-round change log and test scenarios
 - [`FRAME_INTERPOLATION_REPORT.md`](FRAME_INTERPOLATION_REPORT.md): interpolation status HUD design
-- [`TODO_MAIN_BRANCH.md`](TODO_MAIN_BRANCH.md): required work to switch the default branch to `main`
 
 ### Status
 
@@ -162,7 +161,6 @@ app/src/main/java/com/grokplayer/
 - [`APP_REPORT.md`](APP_REPORT.md): 기능, 권한, 위협·위험 분석, 품질 현황
 - [`FIX_REPORT.md`](FIX_REPORT.md): 작업 차수별 변경 내역과 테스트 시나리오
 - [`FRAME_INTERPOLATION_REPORT.md`](FRAME_INTERPOLATION_REPORT.md): 보간 상태 확인(HUD) 설계
-- [`TODO_MAIN_BRANCH.md`](TODO_MAIN_BRANCH.md): 기본 브랜치를 `main`으로 바꾸는 필수 작업
 
 ### 상태
 
