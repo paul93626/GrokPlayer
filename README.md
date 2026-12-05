@@ -6,8 +6,6 @@
 
 GPU-accelerated frame interpolation for Android video playback. Media3 (ExoPlayer) handles playback, and low-frame-rate videos (for example 24 fps) can be blended or motion-interpolated to match the display refresh rate. There is no server, no account, and no ads or analytics SDK.
 
-> **First thing to do:** The default branch is still `initial-import`. Follow [`TODO_MAIN_BRANCH.md`](TODO_MAIN_BRANCH.md) to switch it to `main`.
-
 ### Inspiration
 
 GrokPlayer is a hobby project inspired by MX Player. The foundation was built with Grok, and the app was then finished with other AIs, which is why it is called GrokPlayer.
@@ -86,11 +84,11 @@ app/src/main/java/com/grokplayer/
 
 Version 1.0.0. The project builds successfully, 30 unit tests pass, and lint reports 0 errors (6 warnings are dependency versions that need an AGP 9 upgrade). Verified running on SM-F971N (Android 17); per-feature checks on a real device are still in progress.
 
+The app is still a work in progress, so you may run into bugs. Bugs will be fixed as they are found; feel free to report them in Issues.
+
 ## 한국어
 
 GPU 프레임 보간을 지원하는 Android 영상 플레이어입니다. 재생은 Media3(ExoPlayer)가 맡고, 저프레임 영상(예: 24fps)을 화면 주사율에 맞춰 블렌드 또는 모션 보간으로 부드럽게 보여줍니다. 서버, 계정, 광고·분석 SDK는 없습니다.
-
-> **먼저 할 일:** 기본 브랜치가 아직 `initial-import`입니다. [`TODO_MAIN_BRANCH.md`](TODO_MAIN_BRANCH.md)를 따라 `main`으로 바꿔 주세요.
 
 ### 오마주
 
@@ -169,3 +167,5 @@ app/src/main/java/com/grokplayer/
 ### 상태
 
 버전 1.0.0. 빌드 성공, 유닛 테스트 30개 통과, lint 오류 0(경고 6개는 AGP 9 업그레이드가 필요한 의존성 버전). SM-F971N(Android 17)에서 실행 확인, 기능별 실기기 확인은 진행 중입니다.
+
+아직 미완성인 앱이라 버그가 있을 수 있습니다. 버그는 발견되는 대로 수정할 예정이며, Issues에 알려 주시면 반영하겠습니다.
