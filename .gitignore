@@ -15,3 +15,7 @@ captures/
 .grok/
 design-review/
 grok-player-ui-study.html
+# Release signing (never commit keys)
+/signing.properties
+*.jks
+*.keystore
